@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require 'mongo/srv/idna'
 require 'mongo/srv/result'
 require 'mongo/srv/resolver'
 require 'mongo/srv/monitor'

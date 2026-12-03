@@ -1587,6 +1587,14 @@ describe Mongo::URI do
       end
     end
 
+    context 'when providing srvAllowedHostsSuffix with non-SRV URI' do
+      let(:options) { 'srvAllowedHostsSuffix=example.com' }
+
+      it 'raises an error' do
+        expect { uri }.to raise_error(Mongo::Error::InvalidURI)
+      end
+    end
+
     context 'when providing waitQueueTimeoutMS' do
       let(:wait_queue_timeout) { 500 }
       let(:options) { "waitQueueTimeoutMS=#{wait_queue_timeout}" }
