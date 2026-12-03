@@ -88,6 +88,8 @@ module Mongo
       #   If nil, 'mongodb' is used.
       # @param [ Integer | nil ] srv_max_hosts The maximum number of records to return.
       #   If this value is nil, return all of the records.
+      # @option srv_allowed_hosts_suffix [ String | nil ] A configured suffix for SRV hosts.
+      # @option srv_host_validator [ Proc | nil ] A callback to validate SRV hosts.
       #
       # @raise [ Mongo::Error::MismatchedDomain ] If the :raise_in_invalid
       #   Resolver option is true and a record with a domain name that does
@@ -96,7 +98,13 @@ module Mongo
       #   option is true and no records are found.
       #
       # @return [ Mongo::Srv::Result ] SRV lookup result.
-      def get_records(hostname, srv_service_name = nil, srv_max_hosts = nil)
+      def get_records(
+        hostname,
+        srv_service_name = nil,
+        srv_max_hosts = nil,
+        srv_allowed_hosts_suffix: nil,
+        srv_host_validator: nil
+      )
         query_name = record_prefix(srv_service_name) + hostname
         resources = get_resources(query_name, Resolv::DNS::Resource::IN::SRV)
 
@@ -104,7 +112,11 @@ module Mongo
         # or logging a warning if a record with a mismatched domain is found.
         # Note that in the case a warning is raised, the record is _not_
         # added to the Result object.
-        result = Srv::Result.new(hostname)
+        result = Srv::Result.new(
+          hostname,
+          srv_allowed_hosts_suffix: srv_allowed_hosts_suffix,
+          srv_host_validator: srv_host_validator
+        )
         resources.each do |record|
           result.add_record(record)
         rescue Error::MismatchedDomain => e
@@ -123,9 +135,7 @@ module Mongo
 
         # if srv_max_hosts is in [1, #addresses)
         if (1...result.address_strs.length).include? srv_max_hosts
-          sampled_records = resources.sample(srv_max_hosts)
-          result = Srv::Result.new(hostname)
-          sampled_records.each { |record| result.add_record(record) }
+          result.sample_hosts!(srv_max_hosts)
         end
         result
       end

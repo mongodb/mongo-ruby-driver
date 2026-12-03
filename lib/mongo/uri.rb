@@ -710,6 +710,7 @@ module Mongo
         raise_invalid_error_no_fmt!('srvMaxHosts cannot be used on non-SRV URI') if uri_options[:srv_max_hosts]
 
         raise_invalid_error_no_fmt!('srvServiceName cannot be used on non-SRV URI') if uri_options[:srv_service_name]
+        raise_invalid_error_no_fmt!('srvAllowedHostsSuffix cannot be used on non-SRV URI') if uri_options[:srv_allowed_hosts_suffix]
       end
 
       return unless uri_options[:srv_max_hosts] && uri_options[:srv_max_hosts] > 0

@@ -1561,6 +1561,28 @@ describe Mongo::Client do
               .to raise_error(ArgumentError, /:srv_service_name cannot be used on non-SRV URI/)
           end
         end
+
+        context 'srv_allowed_hosts_suffix with non-SRV URI' do
+          let(:client) do
+            new_local_client_nmio(SINGLE_CLIENT, srv_allowed_hosts_suffix: '.example.com')
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_allowed_hosts_suffix cannot be used on non-SRV URI/)
+          end
+        end
+
+        context 'srv_host_validator with non-SRV URI' do
+          let(:client) do
+            new_local_client_nmio(SINGLE_CLIENT, srv_host_validator: ->(_host) { true })
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_host_validator cannot be used on non-SRV URI/)
+          end
+        end
       end
 
       context 'with SRV lookups mocked at Resolver' do
@@ -1607,6 +1629,52 @@ describe Mongo::Client do
           it 'is accepted and sets srv_service_name' do
             expect { client }.not_to raise_error
             expect(client.options[:srv_service_name]).to eq(srv_service_name)
+          end
+        end
+
+        context 'when setting srv_allowed_hosts_suffix' do
+          let(:options) { { srv_allowed_hosts_suffix: 'example.com' } }
+
+          it 'is accepted and sets srv_allowed_hosts_suffix' do
+            expect { client }.not_to raise_error
+            expect(client.options[:srv_allowed_hosts_suffix]).to eq('example.com')
+          end
+        end
+
+        context 'when setting srv_host_validator' do
+          let(:srv_host_validator) { ->(_host) { true } }
+          let(:options) { { srv_host_validator: srv_host_validator } }
+
+          it 'is accepted and sets srv_host_validator' do
+            expect { client }.not_to raise_error
+            expect(client.options[:srv_host_validator]).to eq(srv_host_validator)
+          end
+        end
+
+        context 'when setting a non-callable srv_host_validator' do
+          [ 'not callable', false ].each do |value|
+            context "with value #{value.inspect}" do
+              let(:options) { { srv_host_validator: value } }
+
+              it 'is rejected' do
+                expect { client }
+                  .to raise_error(ArgumentError, /:srv_host_validator must be a callable/)
+              end
+            end
+          end
+        end
+
+        context 'when setting both SRV host validation options' do
+          let(:options) do
+            {
+              srv_allowed_hosts_suffix: '.example.com',
+              srv_host_validator: ->(_host) { true },
+            }
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_allowed_hosts_suffix and :srv_host_validator are mutually exclusive/)
           end
         end
       end
