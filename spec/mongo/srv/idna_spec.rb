@@ -38,6 +38,12 @@ describe Mongo::Srv::IDNA do
         .to raise_error(ArgumentError, /Invalid IDNA hostname/)
     end
 
+    it 'classifies Sidetic as RTL without relying on a runtime script property' do
+      expect(described_class.rtl_script_character?("\u{10940}")).to be true
+      expect { described_class.to_ascii("\u{10940}a.example.com") }
+        .to raise_error(ArgumentError, /Invalid IDNA hostname/)
+    end
+
     it 'enforces the bidirectional rules for RTL labels and A-labels' do
       expect { described_class.to_ascii('اa.example.com') }
         .to raise_error(ArgumentError, /Invalid IDNA hostname/)

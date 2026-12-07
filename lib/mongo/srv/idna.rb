@@ -41,7 +41,6 @@ module Mongo
         /\p{Mandaic}/u,
         /\p{Cypriot}/u,
         /\p{Lydian}/u,
-        /\p{Sidetic}/u,
         /\p{Meroitic_Hieroglyphs}/u,
         /\p{Meroitic_Cursive}/u,
         /\p{Kharoshthi}/u,
