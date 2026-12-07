@@ -101,7 +101,7 @@ module Mongo
           return
         end
 
-        @cluster.set_server_list(last_result.address_strs)
+        @cluster.set_server_list(last_result.addresses)
       end
 
       def scan_interval

@@ -19,6 +19,7 @@ describe Mongo::Srv::Monitor do
       double('result').tap do |result|
         allow(result).to receive(:hostname).and_return(hostname)
         allow(result).to receive(:address_strs).and_return(hosts)
+        allow(result).to receive(:addresses).and_return(hosts.map { |host| Mongo::Address.new(host) })
         allow(result).to receive(:empty?).and_return(false)
         allow(result).to receive(:min_ttl).and_return(nil)
       end
@@ -66,6 +67,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -91,6 +93,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -116,6 +119,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -141,6 +145,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -169,6 +174,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -214,6 +220,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return([])
+            allow(result).to receive(:addresses).and_return([])
             allow(result).to receive(:empty?).and_return(true)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -269,6 +276,7 @@ describe Mongo::Srv::Monitor do
         double('result').tap do |result|
           allow(result).to receive(:hostname).and_return(hostname)
           allow(result).to receive(:address_strs).and_return([ hosts.first ])
+          allow(result).to receive(:addresses).and_return([ Mongo::Address.new(hosts.first) ])
           allow(result).to receive(:empty?).and_return(false)
           allow(result).to receive(:min_ttl).and_return(nil)
         end

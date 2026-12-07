@@ -37,12 +37,42 @@ module Mongo
         test localhost invalid example local internal corp home mail
       ].freeze
 
+      # Normalizes and validates a configured SRV host suffix.
+      #
+      # @param [ String | nil ] suffix The configured suffix.
+      # @return [ String | nil ] The normalized suffix.
+      # @api private
+      def self.normalize_allowed_hosts_suffix(suffix)
+        return if suffix.nil?
+
+        unless suffix.is_a?(String)
+          raise ArgumentError, 'srvAllowedHostsSuffix must be a string'
+        end
+
+        suffix_bytes = suffix.bytes
+        start_index = suffix_bytes.index { |byte| byte != 0x2e }
+        raise ArgumentError, 'srvAllowedHostsSuffix must not be empty' unless start_index
+
+        end_index = suffix_bytes.rindex { |byte| byte != 0x2e }
+        suffix = suffix.byteslice(start_index..end_index)
+        suffix = IDNA.to_ascii(suffix).tr('A-Z', 'a-z')
+        labels = suffix.split('.', -1)
+        if labels.length < 2 && !ALLOWED_SINGLE_LABEL_SUFFIXES.include?(suffix)
+          raise ArgumentError, 'srvAllowedHostsSuffix must contain at least two labels'
+        end
+
+        ".#{suffix}"
+      end
+
       # @return [ String ] query_hostname The hostname pointing to the DNS records.
       attr_reader :query_hostname
 
       # @return [ Array<String> ] address_strs The host strings of the SRV records
       #   for the query hostname.
       attr_reader :address_strs
+
+      # @return [ Array<Address> ] addresses The structured addresses of the SRV records.
+      attr_reader :addresses
 
       # @return [ Integer | nil ] min_ttl The smallest TTL found among the
       #   records (or nil if no records have been added).
@@ -58,7 +88,7 @@ module Mongo
       def initialize(hostname, srv_allowed_hosts_suffix: nil, srv_host_validator: nil)
         @query_hostname = hostname
         @normalized_query_hostname = normalize_hostname(hostname)
-        @srv_allowed_hosts_suffix = normalize_allowed_hosts_suffix(srv_allowed_hosts_suffix)
+        @srv_allowed_hosts_suffix = self.class.normalize_allowed_hosts_suffix(srv_allowed_hosts_suffix)
         @srv_host_validator = srv_host_validator
         if !@srv_host_validator.nil? && !@srv_host_validator.respond_to?(:call)
           raise ArgumentError, 'srvHostValidator must be a callable'
@@ -68,6 +98,7 @@ module Mongo
         end
 
         @address_strs = []
+        @addresses = []
         @record_ttls = []
         @min_ttl = nil
       end
@@ -85,6 +116,7 @@ module Mongo
       def sample_hosts!(count)
         indexes = (0...@address_strs.length).to_a.sample(count)
         @address_strs = indexes.map { |index| @address_strs[index] }
+        @addresses = indexes.map { |index| @addresses[index] }
         @record_ttls = indexes.map { |index| @record_ttls[index] }
         @min_ttl = @record_ttls.min
       end
@@ -106,15 +138,11 @@ module Mongo
         else
           validate_with_callback!(record_host)
         end
-        address_str = if record_host.index(':')
-                        # IPV6 address
-                        "[#{record_host}]:#{port}"
-                      else
-                        "#{record_host}:#{port}"
-                      end
-        @address_strs << address_str
+        address = Address.from_host_port(record_host, port)
+        @addresses << address
+        @address_strs << address.to_s
         @record_ttls << record.ttl
-        @min_ttl = @record_ttls.min
+        @min_ttl = @min_ttl ? [ @min_ttl, record.ttl ].min : record.ttl
 
         nil
       end
@@ -137,28 +165,6 @@ module Mongo
         IDNA.to_ascii(host).tr('A-Z', 'a-z')
       rescue ArgumentError => e
         raise Error::MismatchedDomain.new(MISMATCHED_DOMAINNAME), cause: e
-      end
-
-      def normalize_allowed_hosts_suffix(suffix)
-        return if suffix.nil?
-
-        unless suffix.is_a?(String)
-          raise ArgumentError, 'srvAllowedHostsSuffix must be a string'
-        end
-
-        suffix_bytes = suffix.bytes
-        start_index = suffix_bytes.index { |byte| byte != 0x2e }
-        raise ArgumentError, 'srvAllowedHostsSuffix must not be empty' unless start_index
-
-        end_index = suffix_bytes.rindex { |byte| byte != 0x2e }
-        suffix = suffix.byteslice(start_index..end_index)
-        suffix = IDNA.to_ascii(suffix).tr('A-Z', 'a-z')
-        labels = suffix.split('.', -1)
-        if labels.length < 2 && !ALLOWED_SINGLE_LABEL_SUFFIXES.include?(suffix)
-          raise ArgumentError, 'srvAllowedHostsSuffix must contain at least two labels'
-        end
-
-        ".#{suffix}"
       end
 
       def validate_with_callback!(record_host)

@@ -97,7 +97,7 @@ module Mongo
       end
 
       def normalize_unicode_label(label)
-        normalized = label.unicode_normalize(:nfkc).downcase
+        normalized = label.unicode_normalize(:nfkc).downcase.unicode_normalize(:nfkc)
         return normalized if normalized.ascii_only?
 
         # Use a conservative IDNA profile for non-ASCII labels. Unicode

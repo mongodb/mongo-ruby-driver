@@ -1592,6 +1592,9 @@ describe Mongo::Client do
             allow(result).to receive(:address_strs).and_return(
               [ ClusterConfig.instance.primary_address_str ]
             )
+            allow(result).to receive(:addresses).and_return(
+              [ Mongo::Address.new(ClusterConfig.instance.primary_address_str) ]
+            )
           end
         end
 
@@ -2305,6 +2308,13 @@ describe Mongo::Client do
     context 'when providing nil' do
       it 'returns the cloned client' do
         expect(client.with(nil)).to eq(client)
+      end
+    end
+
+    context 'when an invalid SRV suffix is provided' do
+      it 'rejects the suffix before rebuilding the cluster' do
+        expect { client.with(srv_allowed_hosts_suffix: '.') }
+          .to raise_error(ArgumentError, /srvAllowedHostsSuffix must not be empty/)
       end
     end
 

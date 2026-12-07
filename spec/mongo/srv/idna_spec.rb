@@ -17,6 +17,15 @@ describe Mongo::Srv::IDNA do
       expect(described_class.to_ascii('公司。CN')).to eq('xn--55qx5d.cn')
     end
 
+    it 'normalizes after lowercasing Unicode labels' do
+      decomposed = "\u03AA\u0301.example.com"
+      composed = "\u0390.example.com"
+      a_label = described_class.to_ascii(decomposed)
+
+      expect(a_label).to eq(described_class.to_ascii(composed))
+      expect(described_class.to_ascii(a_label)).to eq(a_label)
+    end
+
     it 'rejects malformed A-labels' do
       expect { described_class.to_ascii('xn--.com') }
         .to raise_error(ArgumentError, /Invalid IDNA hostname/)

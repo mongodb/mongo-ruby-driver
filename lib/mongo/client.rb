@@ -926,7 +926,7 @@ module Mongo
     # @api private
     def reset_cluster!(monitoring: nil)
       @cluster = Cluster.new(
-        cluster.addresses.map(&:to_s),
+        cluster.addresses,
         monitoring || Monitoring.new,
         cluster_options
       )
@@ -992,7 +992,7 @@ module Mongo
     #
     # @since 2.1.0
     def reconnect
-      addresses = cluster.addresses.map(&:to_s)
+      addresses = cluster.addresses
 
       @connect_lock.synchronize do
         begin
@@ -1350,7 +1350,11 @@ module Mongo
     def process_addresses_string(addresses, options)
       {}.tap do |processed|
         processed[:uri] = uri = URI.get(addresses, options)
-        processed[:addresses] = uri.servers
+        processed[:addresses] = if uri.is_a?(URI::SRVProtocol)
+                                  uri.srv_result.addresses
+                                else
+                                  uri.servers
+                                end
 
         uri_options = uri.client_options.dup
         # Special handing for :write and :write_concern: allow client Ruby
@@ -1512,8 +1516,12 @@ module Mongo
         end
       end
 
-      if opts.key?(:srv_allowed_hosts_suffix) && !opts[:srv_allowed_hosts_suffix].nil? && !opts[:srv_allowed_hosts_suffix].is_a?(String)
-        raise ArgumentError, ':srv_allowed_hosts_suffix must be a string'
+      if opts.key?(:srv_allowed_hosts_suffix) && !opts[:srv_allowed_hosts_suffix].nil?
+        unless opts[:srv_allowed_hosts_suffix].is_a?(String)
+          raise ArgumentError, ':srv_allowed_hosts_suffix must be a string'
+        end
+
+        Srv::Result.normalize_allowed_hosts_suffix(opts[:srv_allowed_hosts_suffix])
       end
       if opts.key?(:srv_host_validator) && !opts[:srv_host_validator].nil? && !opts[:srv_host_validator].respond_to?(:call)
         raise ArgumentError, ':srv_host_validator must be a callable'

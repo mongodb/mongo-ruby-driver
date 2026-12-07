@@ -14,6 +14,9 @@ describe 'SRV Monitoring' do
         allow(result).to receive(:address_strs).and_return(
           [ ClusterConfig.instance.primary_address_str ]
         )
+        allow(result).to receive(:addresses).and_return(
+          [ Mongo::Address.new(ClusterConfig.instance.primary_address_str) ]
+        )
       end
     end
 

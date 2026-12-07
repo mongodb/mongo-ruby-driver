@@ -72,6 +72,20 @@ describe Mongo::Srv::Result do
         expect(result.address_strs).to eq([ 'cluster!.xn--55qx5d.cn:42' ])
       end
 
+      it 'keeps callback-approved hostnames and ports separate from address parsing' do
+        [ '/tmp/mongodb.sock/db.example.com', 'evil:123.example.com' ].each do |host|
+          result = described_class.new('blogs.example.com', srv_host_validator: ->(_hostname) { true })
+          record = double('record', target: host, port: 27_017, ttl: 1)
+
+          result.add_record(record)
+
+          address = result.addresses.first
+          expect(address.host).to eq(host)
+          expect(address.port).to eq(27_017)
+          expect(address.to_s).to eq("#{host}:27017") unless host.include?(':')
+        end
+      end
+
       it 'rejects a host when the callback returns false' do
         result = described_class.new('blogs.example.com', srv_host_validator: ->(_host) { false })
         record = double('record', target: 'cluster.example.com', port: 42, ttl: 1)
@@ -191,6 +205,31 @@ describe Mongo::Srv::Result do
           end
         end
       end
+    end
+  end
+
+  describe 'TTL tracking' do
+    it 'tracks the minimum TTL as records are added' do
+      [ 5, 2, 4 ].each do |ttl|
+        record = double('record', target: "db#{ttl}.bar.com", port: 27_017, ttl: ttl)
+        result.add_record(record)
+      end
+
+      expect(result.min_ttl).to eq(2)
+    end
+
+    it 'recomputes the minimum from retained records after sampling' do
+      [ 5, 2, 4 ].each do |ttl|
+        record = double('record', target: "db#{ttl}.bar.com", port: 27_017, ttl: ttl)
+        result.add_record(record)
+      end
+
+      result.sample_hosts!(2)
+
+      retained_ttls = result.addresses.map do |address|
+        address.host.split('.').first.delete_prefix('db').to_i
+      end
+      expect(result.min_ttl).to eq(retained_ttls.min)
     end
   end
 

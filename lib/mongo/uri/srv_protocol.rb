@@ -174,13 +174,13 @@ module Mongo
 
         @txt_options = get_txt_options(hostname) || {}
         records = srv_result.address_strs
-        records.each do |record|
+        srv_result.addresses.each do |address|
           if srv_host_validator.nil?
-            validate_address_str!(record)
+            validate_address_str!(address.to_s)
           else
             # The callback is the complete host validation verdict. Validate only
             # the SRV port here so the accepted hostname is not parsed again.
-            validate_port_str!(record.rpartition(':').last)
+            validate_port_str!(address.port.to_s)
           end
         end
         @servers = records
