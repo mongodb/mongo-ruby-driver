@@ -146,9 +146,12 @@ module Mongo
           raise ArgumentError, 'srvAllowedHostsSuffix must be a string'
         end
 
-        suffix = suffix.gsub(/\A\.+|\.+\z/, '')
-        raise ArgumentError, 'srvAllowedHostsSuffix must not be empty' if suffix.empty?
+        suffix_bytes = suffix.bytes
+        start_index = suffix_bytes.index { |byte| byte != 0x2e }
+        raise ArgumentError, 'srvAllowedHostsSuffix must not be empty' unless start_index
 
+        end_index = suffix_bytes.rindex { |byte| byte != 0x2e }
+        suffix = suffix.byteslice(start_index..end_index)
         suffix = IDNA.to_ascii(suffix).tr('A-Z', 'a-z')
         labels = suffix.split('.', -1)
         if labels.length < 2 && !ALLOWED_SINGLE_LABEL_SUFFIXES.include?(suffix)

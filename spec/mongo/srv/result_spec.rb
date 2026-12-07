@@ -41,6 +41,19 @@ describe Mongo::Srv::Result do
 
         expect(result.address_strs).to eq([ 'db.xn--55qx5d.cn:42' ])
       end
+
+      it 'strips long runs of leading and trailing dots' do
+        dots = '.' * 10_000
+        result = described_class.new(
+          'cluster.example.org',
+          srv_allowed_hosts_suffix: "#{dots}example.net#{dots}"
+        )
+        record = double('record', target: 'db.example.net', port: 42, ttl: 1)
+
+        result.add_record(record)
+
+        expect(result.address_strs).to eq([ 'db.example.net:42' ])
+      end
     end
 
     context 'when using a custom host validator' do
