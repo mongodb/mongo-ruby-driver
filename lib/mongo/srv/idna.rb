@@ -22,15 +22,34 @@ module Mongo
     # and a conservative profile for non-ASCII labels. It does not enforce ASCII
     # hostname syntax; SRV validation applies the appropriate label rules after
     # normalization.
+    #
+    # @api private
     module IDNA
+      # @return [ Integer ] The Punycode base (RFC 3492, section 5).
       BASE = 36
+
+      # @return [ Integer ] The minimum threshold (RFC 3492, section 5).
       TMIN = 1
+
+      # @return [ Integer ] The maximum threshold (RFC 3492, section 5).
       TMAX = 26
+
+      # @return [ Integer ] The skew parameter (RFC 3492, section 5).
       SKEW = 38
+
+      # @return [ Integer ] The damp parameter (RFC 3492, section 5).
       DAMP = 700
+
+      # @return [ Integer ] The initial bias (RFC 3492, section 5).
       INITIAL_BIAS = 72
+
+      # @return [ Integer ] The initial code point (RFC 3492, section 5).
       INITIAL_N = 128
+
+      # @return [ Integer ] The maximum Unicode code point.
       MAX_CODEPOINT = 0x10ffff
+
+      # @return [ Regexp ] Unicode script properties used to identify RTL characters.
       RTL_SCRIPTS = Regexp.union(
         /\p{Arabic}/u,
         /\p{Hebrew}/u,
@@ -63,10 +82,15 @@ module Mongo
         /\p{Palmyrene}/u,
         /\p{Hatran}/u
       )
+
+      # @return [ Regexp ] Decimal digits permitted by the supported bidi profile.
       BIDI_DIGITS = /\A[0-9\u0660-\u0669\u06f0-\u06f9]\z/u
+
       # Potential RTL blocks from Unicode bidi data. These ranges supplement
       # Ruby's Unicode script properties; the label profile still rejects
       # codepoints unassigned by the current runtime's Unicode tables.
+      #
+      # @return [ Array<Range> ] Code point ranges treated as right-to-left scripts.
       RTL_CODEPOINT_RANGES = [
         0x0590..0x08ff,
         0xfb1d..0xfeff,
@@ -80,6 +104,14 @@ module Mongo
 
       extend self
 
+      # Converts a Unicode domain name to its ASCII representation.
+      #
+      # Unicode dot separators are mapped to periods, and each label is
+      # normalized and converted to an A-label when necessary.
+      #
+      # @param [ String ] domain The domain name to convert.
+      # @return [ String ] The normalized ASCII domain name.
+      # @raise [ ArgumentError ] If the domain contains an invalid IDNA label.
       def to_ascii(domain)
         utf8 = domain.encode(Encoding::UTF_8).tr("\u3002\uFF0E\uFF61", '...')
         utf8.split('.', -1).map { |label| to_ascii_label(label) }.join('.')
@@ -87,6 +119,11 @@ module Mongo
         raise ArgumentError, 'Invalid IDNA hostname', cause: e
       end
 
+      # Converts one normalized Unicode label to an ASCII label.
+      #
+      # @param [ String ] label The label to convert.
+      # @return [ String ] The normalized ASCII label or its A-label.
+      # @raise [ ArgumentError ] If the label contains disallowed characters.
       def to_ascii_label(label)
         return '' if label.empty?
 
@@ -96,6 +133,11 @@ module Mongo
         "xn--#{encode(normalized.codepoints)}"
       end
 
+      # Applies Unicode normalization and validates a non-ASCII label.
+      #
+      # @param [ String ] label The Unicode label to normalize.
+      # @return [ String ] The normalized and validated label.
+      # @raise [ ArgumentError ] If the label violates the supported IDNA profile.
       def normalize_unicode_label(label)
         normalized = label.unicode_normalize(:nfkc).downcase.unicode_normalize(:nfkc)
         return normalized if normalized.ascii_only?
@@ -119,6 +161,11 @@ module Mongo
         normalized
       end
 
+      # Validates the supported bidirectional rules for an RTL label.
+      #
+      # @param [ String ] label The normalized label to validate.
+      # @return [ nil ]
+      # @raise [ ArgumentError ] If the label violates the bidi profile.
       def validate_bidi_label!(label)
         characters = label.chars
         return unless characters.any? { |character| rtl_script_character?(character) }
@@ -144,14 +191,27 @@ module Mongo
         raise ArgumentError, 'Invalid IDNA bidirectional label' if has_arabic_indic && has_european
       end
 
+      # Checks whether a character is a letter in a supported RTL script.
+      #
+      # @param [ String, nil ] character The character to check.
+      # @return [ Boolean | nil ] Whether the character is an RTL letter.
       def rtl_letter?(character)
         character && rtl_script_character?(character) && /\A\p{L}\z/u.match?(character)
       end
 
+      # Checks whether a character belongs to a supported RTL script.
+      #
+      # @param [ String ] character The character to check.
+      # @return [ Boolean ] Whether the character is in an RTL script.
       def rtl_script_character?(character)
         RTL_SCRIPTS.match?(character) || RTL_CODEPOINT_RANGES.any? { |range| range.cover?(character.ord) }
       end
 
+      # Validates and canonicalizes an ASCII label, decoding A-labels as needed.
+      #
+      # @param [ String ] label The ASCII label to normalize.
+      # @return [ String ] The normalized label.
+      # @raise [ ArgumentError ] If an A-label is invalid or noncanonical.
       def normalize_ascii_label(label)
         return label unless label.start_with?('xn--')
 
@@ -167,6 +227,11 @@ module Mongo
         canonical
       end
 
+      # Encodes Unicode code points using the Punycode algorithm in RFC 3492.
+      #
+      # @param [ Array<Integer> ] input The code points to encode.
+      # @return [ String ] The encoded Punycode string.
+      # @raise [ ArgumentError ] If a code point is invalid.
       def encode(input)
         validate_codepoints!(input)
 
@@ -220,6 +285,11 @@ module Mongo
         output
       end
 
+      # Decodes a Punycode string using the algorithm in RFC 3492.
+      #
+      # @param [ String ] input The Punycode string to decode.
+      # @return [ Array<Integer> ] The decoded Unicode code points.
+      # @raise [ ArgumentError ] If the input is invalid or truncated.
       def decode(input)
         raise ArgumentError, 'Empty Punycode label' if input.empty?
 
@@ -268,6 +338,11 @@ module Mongo
         output
       end
 
+      # Converts a Punycode digit value to its ASCII character.
+      #
+      # @param [ Integer ] digit The digit value, from 0 through 35.
+      # @return [ String ] The encoded digit.
+      # @raise [ ArgumentError ] If the value is outside the Punycode base.
       def encode_digit(digit)
         raise ArgumentError, 'Invalid Punycode digit' unless digit.between?(0, BASE - 1)
 
@@ -279,6 +354,11 @@ module Mongo
         value.chr(Encoding::US_ASCII)
       end
 
+      # Converts an ASCII Punycode digit to its numeric value.
+      #
+      # @param [ Integer ] byte The ASCII byte to decode.
+      # @return [ Integer ] The digit value, from 0 through 35.
+      # @raise [ ArgumentError ] If the byte is not a Punycode digit.
       def decode_digit(byte)
         case byte
         when 48..57 then byte - 22
@@ -288,6 +368,11 @@ module Mongo
         end
       end
 
+      # Calculates the current threshold used by the Punycode algorithm.
+      #
+      # @param [ Integer ] k The current Punycode iteration value.
+      # @param [ Integer ] bias The current bias.
+      # @return [ Integer ] The threshold for this iteration.
       def threshold(k, bias)
         return TMIN if k <= bias + TMIN
         return TMAX if k >= bias + TMAX
@@ -295,6 +380,12 @@ module Mongo
         k - bias
       end
 
+      # Adapts the bias after encoding or decoding a code point.
+      #
+      # @param [ Integer ] delta The accumulated delta.
+      # @param [ Integer ] num_points The number of code points handled.
+      # @param [ Boolean ] first_time Whether this is the first adaptation.
+      # @return [ Integer ] The adapted bias.
       def adapt(delta, num_points, first_time)
         delta = first_time ? delta / DAMP : delta / 2
         delta += delta / num_points
@@ -306,6 +397,11 @@ module Mongo
         k + (((BASE - TMIN + 1) * delta) / (delta + SKEW))
       end
 
+      # Rejects values that are not valid Unicode scalar values.
+      #
+      # @param [ Array<Integer> ] codepoints The code points to validate.
+      # @return [ nil ]
+      # @raise [ ArgumentError ] If a value is outside Unicode or is a surrogate.
       def validate_codepoints!(codepoints)
         invalid = codepoints.any? do |codepoint|
           codepoint.negative? || codepoint > MAX_CODEPOINT || codepoint.between?(0xd800, 0xdfff)
