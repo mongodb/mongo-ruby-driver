@@ -92,14 +92,14 @@ module Mongo
       #
       # @return [ Array<Range> ] Code point ranges treated as right-to-left scripts.
       RTL_CODEPOINT_RANGES = [
-        0x0590..0x08ff,
-        0xfb1d..0xfeff,
-        0x10800..0x10cff,
-        0x10d00..0x10eff,
-        0x10f00..0x10fff,
-        0x1e800..0x1e8df,
-        0x1e900..0x1e95f,
-        0x1ee00..0x1eeff,
+        0x0590..0x08ff, # Hebrew, Arabic, and adjoining RTL blocks.
+        0xfb1d..0xfeff, # Hebrew and Arabic presentation forms.
+        0x10800..0x10cff, # Historic RTL scripts.
+        0x10d00..0x10eff, # Supplementary RTL scripts and numerals.
+        0x10f00..0x10fff, # Sogdian and related historic scripts.
+        0x1e800..0x1e8df, # Mende Kikakui.
+        0x1e900..0x1e95f, # Adlam.
+        0x1ee00..0x1eeff, # Arabic mathematical alphabetic symbols.
       ].freeze
 
       extend self
@@ -133,12 +133,15 @@ module Mongo
         "xn--#{encode(normalized.codepoints)}"
       end
 
-      # Applies Unicode normalization and validates a non-ASCII label.
+      # Applies NFKC normalization and lowercase to a label. Non-ASCII labels
+      # are checked against the supported IDNA profile; ASCII syntax is left to
+      # the caller because it depends on the configured SRV validation mode.
       #
       # @param [ String ] label The Unicode label to normalize.
-      # @return [ String ] The normalized and validated label.
-      # @raise [ ArgumentError ] If the label violates the supported IDNA profile.
+      # @return [ String ] The normalized label.
+      # @raise [ ArgumentError ] If a non-ASCII label violates the supported IDNA profile.
       def normalize_unicode_label(label)
+        # Lowercasing can decompose characters, so normalize the result again.
         normalized = label.unicode_normalize(:nfkc).downcase.unicode_normalize(:nfkc)
         return normalized if normalized.ascii_only?
 
@@ -151,6 +154,7 @@ module Mongo
         starts_with_mark = /\A\p{M}/u.match?(normalized)
         codepoints = normalized.codepoints
         invalid_hyphen_positions = normalized.start_with?('-') || normalized.end_with?('-')
+        # IDNA reserves hyphens in the third and fourth positions for A-labels.
         invalid_hyphen_positions ||= codepoints[2, 2] == [ 0x2d, 0x2d ]
         unless valid && !starts_with_mark && !invalid_hyphen_positions
           raise ArgumentError, 'Disallowed IDNA codepoint or hyphen position'
@@ -169,6 +173,18 @@ module Mongo
       def validate_bidi_label!(label)
         characters = label.chars
         return unless characters.any? { |character| rtl_script_character?(character) }
+
+        validate_rtl_label_characters!(characters)
+        validate_rtl_label_ending!(characters)
+        validate_bidi_digit_sets!(characters)
+      end
+
+      # Checks the initial character and allowed character set for an RTL label.
+      #
+      # @param [ Array<String> ] characters The characters in the label.
+      # @return [ nil ]
+      # @raise [ ArgumentError ] If a character is disallowed or the label starts incorrectly.
+      def validate_rtl_label_characters!(characters)
         unless rtl_letter?(characters.first)
           raise ArgumentError, 'Invalid IDNA bidirectional label'
         end
@@ -178,12 +194,26 @@ module Mongo
             BIDI_DIGITS.match?(character)
         end
         raise ArgumentError, 'Invalid IDNA bidirectional label' unless allowed
+      end
 
+      # Checks that the final non-mark character is valid for an RTL label.
+      #
+      # @param [ Array<String> ] characters The characters in the label.
+      # @return [ nil ]
+      # @raise [ ArgumentError ] If the label has an invalid ending.
+      def validate_rtl_label_ending!(characters)
         last_non_mark = characters.reverse.find { |character| !/\A\p{M}\z/u.match?(character) }
-        unless rtl_letter?(last_non_mark) || BIDI_DIGITS.match?(last_non_mark)
-          raise ArgumentError, 'Invalid IDNA bidirectional label'
-        end
+        return if rtl_letter?(last_non_mark) || BIDI_DIGITS.match?(last_non_mark)
 
+        raise ArgumentError, 'Invalid IDNA bidirectional label'
+      end
+
+      # Rejects labels that mix Arabic-Indic and European digit sets.
+      #
+      # @param [ Array<String> ] characters The characters in the label.
+      # @return [ nil ]
+      # @raise [ ArgumentError ] If both digit sets are present.
+      def validate_bidi_digit_sets!(characters)
         has_arabic_indic = characters.any? { |character| character.ord.between?(0x0660, 0x0669) }
         has_european = characters.any? do |character|
           BIDI_DIGITS.match?(character) && !character.ord.between?(0x0660, 0x0669)
@@ -235,6 +265,7 @@ module Mongo
       def encode(input)
         validate_codepoints!(input)
 
+        # Copy basic ASCII code points first; RFC 3492 calls their count b.
         output = +''
         basic_count = 0
         input.each do |codepoint|
@@ -250,6 +281,7 @@ module Mongo
         delta = 0
         bias = INITIAL_BIAS
 
+        # Encode non-basic code points in ascending order, tracking RFC 3492's n, delta, and bias.
         while handled < input.length
           next_codepoint = input.select { |codepoint| codepoint >= n }.min
           raise ArgumentError, 'Invalid Punycode input' unless next_codepoint
@@ -257,6 +289,7 @@ module Mongo
           delta += (next_codepoint - n) * (handled + 1)
           n = next_codepoint
 
+          # Encode each occurrence as a generalized variable-length integer.
           input.each do |codepoint|
             if codepoint < n
               delta += 1
@@ -297,6 +330,7 @@ module Mongo
         delimiter = input.rindex('-')
         index = 0
         if delimiter
+          # The basic prefix before the delimiter is copied unchanged.
           input[0...delimiter].each_byte do |byte|
             raise ArgumentError, 'Invalid Punycode basic codepoint' unless byte < 0x80
 
@@ -309,6 +343,7 @@ module Mongo
         i = 0
         bias = INITIAL_BIAS
 
+        # Decode one generalized variable-length integer per non-basic code point.
         while index < input.length
           old_i = i
           weight = 1
@@ -326,6 +361,7 @@ module Mongo
             k += BASE
           end
 
+          # Adapt the bias, derive the next code point, and insert it at its decoded index.
           output_length = output.length + 1
           bias = adapt(i - old_i, output_length, old_i.zero?)
           n += i / output_length
