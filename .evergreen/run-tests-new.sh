@@ -37,7 +37,7 @@ bundle_install
 
 if test "$TOPOLOGY" = replica_set; then
 echo $MONGODB_URI
-  bundle exec ruby -Ilib -I.evergreen/lib -rserver_setup -e ServerSetup.new.setup_tags
+  ruby -Ilib -I.evergreen/lib -rbundler/setup -rserver_setup -e ServerSetup.new.setup_tags
 fi
 
 bundle exec rake spec:ci
