@@ -1644,6 +1644,31 @@ describe Mongo::Client do
           end
         end
 
+        context 'when the SRV suffix contains an underscore' do
+          let(:srv_allowed_hosts_suffix) { '.my_domain.net' }
+          let(:options) { { srv_allowed_hosts_suffix: srv_allowed_hosts_suffix } }
+          let(:srv_result) do
+            result = Mongo::Srv::Result.new(
+              'blogs.my_domain.net',
+              srv_allowed_hosts_suffix: srv_allowed_hosts_suffix
+            )
+            record = double('record', target: 'cluster.my_domain.net', port: 27_017, ttl: 1)
+            result.add_record(record)
+            result
+          end
+
+          let(:client) do
+            allow_any_instance_of(Mongo::Srv::Resolver).to receive(:get_records).and_return(srv_result)
+            allow_any_instance_of(Mongo::Srv::Resolver).to receive(:get_txt_options_string)
+
+            new_local_client_nmio('mongodb+srv://blogs.my_domain.net', options)
+          end
+
+          it 'accepts the suffix and uses the returned SRV host' do
+            expect(client.cluster.addresses.map(&:to_s)).to eq([ 'cluster.my_domain.net:27017' ])
+          end
+        end
+
         context 'when setting srv_host_validator' do
           let(:srv_host_validator) { ->(_host) { true } }
           let(:options) { { srv_host_validator: srv_host_validator } }
