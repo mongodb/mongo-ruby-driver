@@ -97,6 +97,8 @@ module Mongo
       server_monitoring_mode
       server_selection_timeout
       socket_timeout
+      srv_allowed_hosts_suffix
+      srv_host_validator
       srv_max_hosts
       srv_service_name
       ssl
@@ -386,6 +388,25 @@ module Mongo
     #   option.
     # @option options [ String ] :srv_service_name The service name to use in
     #   the SRV DNS query.
+    # @option options [ String ] :srv_allowed_hosts_suffix The allowed domain
+    #   suffix for hosts returned by SRV DNS records, replacing the suffix
+    #   inferred from the SRV URI. This can also be specified as
+    #   `srvAllowedHostsSuffix` in a `mongodb+srv` URI. Use the narrowest suffix
+    #   that covers the deployment, for example `.internal.example.com` rather
+    #   than `.example.com`. Leading and trailing dots are stripped, the suffix
+    #   is converted to an A-label and compared case-insensitively. It must have
+    #   at least two labels, except for reserved single labels such as
+    #   `localhost`, `test`, and `internal`. This option is mutually exclusive
+    #   with :srv_host_validator. WARNING: Modifying the default SRV domain name
+    #   validation can create vulnerabilities.
+    # @option options [ Proc ] :srv_host_validator A synchronous callback that
+    #   receives each normalized A-label SRV hostname and returns true to accept
+    #   it or false to reject it. The callback replaces the default domain and
+    #   hostname-label checks, is mutually exclusive with
+    #   :srv_allowed_hosts_suffix, and is only valid for mongodb+srv URIs.
+    #   Exceptions and non-boolean results fail initial discovery and reject the
+    #   host during polling. The callback must not block. WARNING: Modifying the
+    #   default SRV domain name validation can create vulnerabilities.
     # @option options [ true, false ] :ssl Whether to use TLS.
     # @option options [ String ] :ssl_ca_cert The file containing concatenated
     #   certificate authority certificates used to validate certs passed from the
@@ -905,7 +926,7 @@ module Mongo
     # @api private
     def reset_cluster!(monitoring: nil)
       @cluster = Cluster.new(
-        cluster.addresses.map(&:to_s),
+        cluster.addresses,
         monitoring || Monitoring.new,
         cluster_options
       )
@@ -971,7 +992,7 @@ module Mongo
     #
     # @since 2.1.0
     def reconnect
-      addresses = cluster.addresses.map(&:to_s)
+      addresses = cluster.addresses
 
       @connect_lock.synchronize do
         begin
@@ -1329,7 +1350,11 @@ module Mongo
     def process_addresses_string(addresses, options)
       {}.tap do |processed|
         processed[:uri] = uri = URI.get(addresses, options)
-        processed[:addresses] = uri.servers
+        processed[:addresses] = if uri.is_a?(URI::SRVProtocol)
+                                  uri.srv_result.addresses
+                                else
+                                  uri.servers
+                                end
 
         uri_options = uri.client_options.dup
         # Special handing for :write and :write_concern: allow client Ruby
@@ -1489,6 +1514,17 @@ module Mongo
         if (version = server_api[:version]) && !VALID_SERVER_API_VERSIONS.include?(version)
           raise ArgumentError, "Unknown server API version: #{version}"
         end
+      end
+
+      if opts.key?(:srv_allowed_hosts_suffix) && !opts[:srv_allowed_hosts_suffix].nil?
+        unless opts[:srv_allowed_hosts_suffix].is_a?(String)
+          raise ArgumentError, ':srv_allowed_hosts_suffix must be a string'
+        end
+
+        Srv::Result.normalize_allowed_hosts_suffix(opts[:srv_allowed_hosts_suffix])
+      end
+      if opts.key?(:srv_host_validator) && !opts[:srv_host_validator].nil? && !opts[:srv_host_validator].respond_to?(:call)
+        raise ArgumentError, ':srv_host_validator must be a callable'
       end
 
       Lint.validate_underscore_read_preference(opts[:read])
@@ -1652,6 +1688,11 @@ module Mongo
         end
       end
 
+      if options[:srv_allowed_hosts_suffix] && options[:srv_host_validator]
+        raise ArgumentError,
+              ':srv_allowed_hosts_suffix and :srv_host_validator are mutually exclusive'
+      end
+
       if options[:srv_max_hosts] && options[:srv_max_hosts] > 0
         raise ArgumentError, ':srv_max_hosts > 0 cannot be used with :replica_set option' if options[:replica_set]
 
@@ -1660,10 +1701,13 @@ module Mongo
 
       return if is_srv.nil? || is_srv
       raise ArgumentError, ':srv_max_hosts cannot be used on non-SRV URI' if options[:srv_max_hosts]
+      raise ArgumentError, ':srv_service_name cannot be used on non-SRV URI' if options[:srv_service_name]
+      if options[:srv_allowed_hosts_suffix]
+        raise ArgumentError, ':srv_allowed_hosts_suffix cannot be used on non-SRV URI'
+      end
+      return unless options[:srv_host_validator]
 
-      return unless options[:srv_service_name]
-
-      raise ArgumentError, ':srv_service_name cannot be used on non-SRV URI'
+      raise ArgumentError, ':srv_host_validator cannot be used on non-SRV URI'
     end
 
     # Validates all authentication-related options after they are set on the client

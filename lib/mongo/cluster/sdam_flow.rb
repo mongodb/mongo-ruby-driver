@@ -405,7 +405,8 @@ class Mongo::Cluster
         updated_desc.public_send(m)
       end.flatten
       servers_list.each do |server|
-        next if updated_desc_address_strs.include?(address_str = server.address.to_s)
+        address_str = server.address.to_s
+        next if updated_desc_address_strs.any? { |seed| server.address.matches_seed?(seed) }
 
         updated_host = updated_desc.address.to_s
         updated_host += " (self-identified as #{updated_desc.me})" if updated_desc.me && updated_desc.me != updated_host
@@ -414,7 +415,7 @@ class Mongo::Cluster
           "#{updated_host}. Reported hosts are: " +
           updated_desc.hosts.join(', ')
         )
-        do_remove(address_str)
+        do_remove(server.address)
       end
     end
 
@@ -422,13 +423,13 @@ class Mongo::Cluster
     # topology.
     def remove
       publish_description_change_event
-      do_remove(updated_desc.address.to_s)
+      do_remove(updated_desc.address)
     end
 
     # Removes specified server from topology and warns if the topology ends
     # up with an empty server list as a result
-    def do_remove(address_str)
-      servers = cluster.remove(address_str, disconnect: false)
+    def do_remove(address)
+      servers = cluster.remove(address, disconnect: false)
       servers.each do |server|
         # Clear the description so that the server is marked as unknown.
         server.clear_description

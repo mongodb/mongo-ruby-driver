@@ -152,17 +152,36 @@ module Mongo
 
         log_debug 'attempting to resolve SRV records'
 
+        srv_allowed_hosts_suffix = options[:srv_allowed_hosts_suffix] || uri_options[:srv_allowed_hosts_suffix]
+        srv_host_validator = options[:srv_host_validator]
+        if !srv_host_validator.nil? && !srv_host_validator.respond_to?(:call)
+          raise ArgumentError, ':srv_host_validator must be a callable'
+        end
+
+        if !srv_allowed_hosts_suffix.nil? && !srv_host_validator.nil?
+          raise ArgumentError,
+                ':srv_allowed_hosts_suffix and :srv_host_validator are mutually exclusive'
+        end
+
         @srv_result = resolver.get_records(
           hostname,
           uri_options[:srv_service_name] || options[:srv_service_name],
-          uri_options[:srv_max_hosts] || options[:srv_max_hosts]
+          uri_options[:srv_max_hosts] || options[:srv_max_hosts],
+          srv_allowed_hosts_suffix: srv_allowed_hosts_suffix,
+          srv_host_validator: srv_host_validator
         )
         raise Error::NoSRVRecords.new(NO_SRV_RECORDS) if srv_result.empty?
 
         @txt_options = get_txt_options(hostname) || {}
         records = srv_result.address_strs
-        records.each do |record|
-          validate_address_str!(record)
+        srv_result.addresses.each do |address|
+          if srv_host_validator.nil?
+            validate_address_str!(address.to_s)
+          else
+            # The callback is the complete host validation verdict. Validate only
+            # the SRV port here so the accepted hostname is not parsed again.
+            validate_port_str!(address.port.to_s)
+          end
         end
         @servers = records
       rescue Error::InvalidAddress => e

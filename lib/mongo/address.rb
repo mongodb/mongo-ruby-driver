@@ -41,6 +41,25 @@ module Mongo
     # @since 2.1.0
     LOCALHOST = 'localhost'
 
+    # Creates an address from an already-separated host and port.
+    #
+    # @param [ String ] host The hostname.
+    # @param [ Integer ] port The port number.
+    # @param [ Hash ] options Address options.
+    # @return [ Address ] The address.
+    # @api private
+    def self.from_host_port(host, port, options = {})
+      host = host.downcase
+      seed = if host.include?(':')
+               "[#{host}]:#{port}"
+             else
+               "#{host}:#{port}"
+             end
+      allocate.tap do |address|
+        address.send(:initialize_from_host_port, host, port, options, seed)
+      end
+    end
+
     # Initialize the address.
     #
     # @example Initialize the address with a DNS entry and port.
@@ -74,6 +93,7 @@ module Mongo
       raise ArgumentError, 'address must be not nil' if seed.nil?
 
       @seed = seed
+      @unix_socket = Unix::MATCH.match?(seed.downcase)
       @host, @port = parse_host_port
       @options = Hash[options.map { |k, v| [ k.to_sym, v ] }]
     end
@@ -221,7 +241,7 @@ module Mongo
       }.update(options).update(Hash[opts.map { |k, v| [ k.to_sym, v ] }])
 
       map_exceptions(csot) do
-        if Unix::MATCH.match?(seed.downcase)
+        if @unix_socket
           specific_address = Unix.new(seed.downcase)
           return specific_address.socket(socket_timeout, opts)
         end
@@ -270,7 +290,43 @@ module Mongo
       end
     end
 
+    # Checks whether a seed string represents this address without reparsing it.
+    #
+    # @param [ String ] seed The address string to compare.
+    # @return [ Boolean ] Whether the seed matches this address.
+    # @api private
+    def matches_seed?(seed)
+      return false unless seed.is_a?(String)
+
+      normalized_seed = seed.downcase
+      return true if self.seed.downcase == normalized_seed || to_s.downcase == normalized_seed
+
+      port && host.include?(':') && "#{host}:#{port}".downcase == normalized_seed
+    end
+
+    # Copies this address with the provided options without inferring its
+    # transport from the formatted seed string.
+    #
+    # @param [ Hash ] options Address options.
+    # @return [ Address ] The copied address.
+    # @api private
+    def with_options(options)
+      if @unix_socket || port.nil?
+        self.class.new(seed, options)
+      else
+        self.class.from_host_port(host, port, options)
+      end
+    end
+
     private
+
+    def initialize_from_host_port(host, port, options, seed)
+      @seed = seed
+      @host = host
+      @port = port
+      @unix_socket = false
+      @options = Hash[options.map { |k, v| [ k.to_sym, v ] }]
+    end
 
     # This is a simple wrapper around Socket.getaddrinfo added to
     # make testing easier.
