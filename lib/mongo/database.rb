@@ -253,9 +253,11 @@ module Mongo
 
         retry_enabled = client.options[:retry_reads] != false &&
                         client.options[:retry_writes] != false
-        with_overload_retry(context: context, retry_enabled: retry_enabled) do
-          server = selector.select_server(cluster, nil, session)
-          op.execute(server, context: context, options: execution_opts)
+        tracer.trace_operation(op, context, op_name: 'runCommand') do
+          with_overload_retry(context: context, retry_enabled: retry_enabled) do
+            server = selector.select_server(cluster, nil, session)
+            op.execute(server, context: context, options: execution_opts)
+          end
         end
       end
     end
@@ -334,40 +336,42 @@ module Mongo
       server = nil
       connection = nil
       cursor = nil
-      begin
-        result = with_overload_retry(context: context, retry_enabled: retry_enabled) do
-          server = selector.select_server(cluster, nil, session)
-          if server.load_balancer?
-            # The connection is checked in by the cursor when it is drained.
-            # If the command fails, the connection is released before the
-            # error propagates so that a retried attempt checks out a
-            # fresh one.
-            server.pool.with_cursor_connection(context: context) do |conn|
-              connection = conn
-              op.execute_with_connection(conn, context: context, options: execution_opts)
+      tracer.trace_operation(op, context, op_name: 'runCommand') do
+        begin
+          result = with_overload_retry(context: context, retry_enabled: retry_enabled) do
+            server = selector.select_server(cluster, nil, session)
+            if server.load_balancer?
+              # The connection is checked in by the cursor when it is drained.
+              # If the command fails, the connection is released before the
+              # error propagates so that a retried attempt checks out a
+              # fresh one.
+              server.pool.with_cursor_connection(context: context) do |conn|
+                connection = conn
+                op.execute_with_connection(conn, context: context, options: execution_opts)
+              end
+            else
+              op.execute(server, context: context, options: execution_opts)
             end
-          else
-            op.execute(server, context: context, options: execution_opts)
+          end
+
+          unless result.cursor?
+            raise Error::InvalidCursorOperation,
+                  'The command response did not include a cursor. ' \
+                  'Use Database#command for commands that do not return a cursor.'
+          end
+
+          view = CursorCommandView.new(self, view_options)
+          cursor = Cursor.new(view, result, server, session: session, context: context)
+        ensure
+          # If the cursor was created it owns the session and connection;
+          # otherwise (error or no cursor in the response) release them here.
+          unless cursor
+            connection.connection_pool.check_in_if_checked_out(connection) if connection
+            session.end_session if session && session.implicit?
           end
         end
-
-        unless result.cursor?
-          raise Error::InvalidCursorOperation,
-                'The command response did not include a cursor. ' \
-                'Use Database#command for commands that do not return a cursor.'
-        end
-
-        view = CursorCommandView.new(self, view_options)
-        cursor = Cursor.new(view, result, server, session: session, context: context)
-      ensure
-        # If the cursor was created it owns the session and connection;
-        # otherwise (error or no cursor in the response) release them here.
-        unless cursor
-          connection.connection_pool.check_in_if_checked_out(connection) if connection
-          session.end_session if session && session.implicit?
-        end
+        cursor
       end
-      cursor
     end
 
     # Execute a read command on the database, retrying the read if necessary.
