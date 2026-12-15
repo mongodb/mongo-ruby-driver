@@ -193,4 +193,80 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
       end
     end
   end
+
+  describe 'Collection#insert_many' do
+    it 'reports insert as db.operation.name' do
+      collection.insert_many([ { _id: 10, x: 10 }, { _id: 11, x: 11 } ])
+
+      expect(operation_spans.map(&:name)).to eq([ "insert #{db_name}.#{collection_name}" ])
+      expect(operation_spans.first.attributes['db.operation.name']).to eq('insert')
+    end
+  end
+
+  describe 'Collection#bulk_write edge cases' do
+    it 'maps replace_one with update_one to update' do
+      collection.bulk_write(
+        [
+          { replace_one: { filter: { _id: 1 }, replacement: { x: 100 } } },
+          { update_one: { filter: { _id: 2 }, update: { '$set' => { x: 200 } } } }
+        ]
+      )
+
+      expect(operation_spans.map(&:name)).to eq([ "update #{db_name}.#{collection_name}" ])
+      expect(operation_spans.first.attributes['db.operation.name']).to eq('update')
+    end
+
+    it 'reports bulkWrite for unordered mixed write models' do
+      collection.bulk_write(
+        [
+          { insert_one: { _id: 20, x: 20 } },
+          { delete_one: { filter: { _id: 1 } } }
+        ],
+        ordered: false
+      )
+
+      expect(operation_spans.map(&:name)).to eq([ "bulkWrite #{db_name}.#{collection_name}" ])
+      expect(operation_spans.first.attributes['db.operation.name']).to eq('bulkWrite')
+    end
+
+    it 'records BulkWriteError on the operation span' do
+      expect do
+        collection.bulk_write(
+          [
+            { insert_one: { _id: 1, x: 1 } },
+            { insert_one: { _id: 30, x: 30 } }
+          ],
+          ordered: false
+        )
+      end.to raise_error(Mongo::Error::BulkWriteError)
+
+      expect(operation_spans.length).to eq(1)
+      op_span = operation_spans.first
+      expect(op_span.status.code).to eq(OpenTelemetry::Trace::Status::ERROR)
+      expect(op_span.events.map(&:name)).to include('exception')
+    end
+
+    context 'within a transaction' do
+      require_topology :replica_set, :sharded, :load_balanced
+
+      it 'nests the bulk_write operation span under the transaction span' do
+        client.start_session do |session|
+          session.with_transaction do
+            collection.bulk_write(
+              [
+                { insert_one: { _id: 40, x: 40 } },
+                { update_one: { filter: { _id: 1 }, update: { '$set' => { x: 41 } } } }
+              ],
+              session: session
+            )
+          end
+        end
+
+        txn_span = exporter.finished_spans.find { |s| s.name == 'transaction' }
+        bw_span = operation_spans.find { |s| s.attributes['db.operation.name'] == 'bulkWrite' }
+        expect(bw_span).not_to be_nil
+        expect(bw_span.parent_span_id).to eq(txn_span.span_id)
+      end
+    end
+  end
 end
