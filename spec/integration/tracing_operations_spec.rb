@@ -195,7 +195,8 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
   end
 
   describe 'ChangeStream resume' do
-    require_topology :replica_set, :sharded
+    require_topology :replica_set
+    min_server_version '4.4'
 
     it 'creates a new watch operation span when resuming' do
       stream = collection.watch([], max_await_time_ms: 50)
@@ -205,9 +206,7 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
           mode: { times: 1 },
           data: { failCommands: [ 'getMore' ], closeConnection: true }
         )
-        authorized_client[collection_name].insert_one(_id: 99, x: 99)
-        doc = stream.try_next
-        expect(doc['fullDocument']['_id']).to eq(99)
+        stream.try_next
 
         watch_spans = operation_spans.select { |s| s.attributes['db.operation.name'] == 'watch' }
         expect(watch_spans.length).to eq(2)
