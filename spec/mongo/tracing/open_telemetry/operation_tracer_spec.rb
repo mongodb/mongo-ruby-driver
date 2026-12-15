@@ -601,68 +601,121 @@ describe Mongo::Tracing::OpenTelemetry::OperationTracer do
     end
 
     context 'with Command operation' do
-      it 'returns the collection name when targeting a collection' do
-        op = Mongo::Operation::Command.new(selector: { count: :users }, db_name: 'test_db')
-        expect(operation_tracer.send(:collection_name, op)).to eq('users')
+      context 'when targeting a collection' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { count: :users }, db_name: 'test_db')
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
       end
 
-      it 'returns nil for a database-level numeric command' do
-        op = Mongo::Operation::Command.new(selector: { ping: 1 }, db_name: 'test_db')
-        expect(operation_tracer.send(:collection_name, op)).to be_nil
+      context 'when running a database-level numeric command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { ping: 1 }, db_name: 'test_db')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
 
-      it 'returns nil on the admin database even when the command value is a string' do
-        op = Mongo::Operation::Command.new(
-          selector: { renameCollection: 'test_db.users', to: 'test_db.users2' },
-          db_name: 'admin'
-        )
-        expect(operation_tracer.send(:collection_name, op)).to be_nil
+      context 'when running against the admin database with a string value' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { renameCollection: 'test_db.users', to: 'test_db.users2' },
+            db_name: 'admin'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
 
-      it 'returns nil for user and role management commands' do
-        op = Mongo::Operation::Command.new(selector: { dropUser: 'alice' }, db_name: 'test_db')
-        expect(operation_tracer.send(:collection_name, op)).to be_nil
+      context 'when running a user or role management command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { dropUser: 'alice' }, db_name: 'test_db')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
 
-      it 'extracts the inner collection from explain commands' do
-        op = Mongo::Operation::Command.new(
-          selector: { explain: { find: 'users', filter: {} } },
-          db_name: 'test_db'
-        )
-        expect(operation_tracer.send(:collection_name, op)).to eq('users')
+      context 'when running explain on a collection command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { explain: { find: 'users', filter: {} } },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns the inner collection name' do
+          expect(coll_name).to eq('users')
+        end
       end
 
-      it 'returns nil for explain wrapping a non-collection command' do
-        op = Mongo::Operation::Command.new(
-          selector: { explain: { listCollections: 1 } },
-          db_name: 'test_db'
-        )
-        expect(operation_tracer.send(:collection_name, op)).to be_nil
+      context 'when running explain on a non-collection command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { explain: { listCollections: 1 } },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
 
-      it 'extracts collection from getMore commands and omits $cmd namespaces' do
-        coll_op = Mongo::Operation::Command.new(
-          selector: { getMore: 123, collection: 'users' },
-          db_name: 'test_db'
-        )
-        cmd_op = Mongo::Operation::Command.new(
-          selector: { getMore: 123, collection: '$cmd.listCollections' },
-          db_name: 'test_db'
-        )
-        expect(operation_tracer.send(:collection_name, coll_op)).to eq('users')
-        expect(operation_tracer.send(:collection_name, cmd_op)).to be_nil
+      context 'when running getMore on a collection' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { getMore: 123, collection: 'users' },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
+      end
+
+      context 'when running getMore on a $cmd namespace' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { getMore: 123, collection: '$cmd.listCollections' },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
     end
 
     context 'with CursorCommand operation' do
-      it 'returns the collection name when targeting a collection' do
-        op = Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'test_db')
-        expect(operation_tracer.send(:collection_name, op)).to eq('users')
+      context 'when targeting a collection' do
+        let(:operation) do
+          Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'test_db')
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
       end
 
-      it 'returns nil on the admin database' do
-        op = Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'admin')
-        expect(operation_tracer.send(:collection_name, op)).to be_nil
+      context 'when running against the admin database' do
+        let(:operation) do
+          Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'admin')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
     end
   end

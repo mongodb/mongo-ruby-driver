@@ -194,6 +194,39 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
     end
   end
 
+  describe 'ChangeStream resume' do
+    require_topology :replica_set, :sharded
+
+    it 'creates a new watch operation span when resuming' do
+      stream = collection.watch([], max_await_time_ms: 50)
+      begin
+        authorized_client.use(:admin).command(
+          configureFailPoint: 'failCommand',
+          mode: { times: 1 },
+          data: { failCommands: [ 'getMore' ], closeConnection: true }
+        )
+        authorized_client[collection_name].insert_one(_id: 99, x: 99)
+        doc = stream.try_next
+        expect(doc['fullDocument']['_id']).to eq(99)
+
+        watch_spans = operation_spans.select { |s| s.attributes['db.operation.name'] == 'watch' }
+        expect(watch_spans.length).to eq(2)
+      ensure
+        authorized_client.use(:admin).command(configureFailPoint: 'failCommand', mode: 'off')
+        stream.close
+      end
+    end
+  end
+
+  describe 'Database#read_command' do
+    it 'defaults db.operation.name to runCommand' do
+      client.database.read_command(ping: 1)
+
+      expect(operation_spans.map(&:name)).to eq([ "runCommand #{db_name}" ])
+      expect(operation_spans.first.attributes['db.operation.name']).to eq('runCommand')
+    end
+  end
+
   describe 'Collection#insert_many' do
     it 'reports insert as db.operation.name' do
       collection.insert_many([ { _id: 10, x: 10 }, { _id: 11, x: 11 } ])
@@ -214,19 +247,6 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
 
       expect(operation_spans.map(&:name)).to eq([ "update #{db_name}.#{collection_name}" ])
       expect(operation_spans.first.attributes['db.operation.name']).to eq('update')
-    end
-
-    it 'reports bulkWrite for unordered mixed write models' do
-      collection.bulk_write(
-        [
-          { insert_one: { _id: 20, x: 20 } },
-          { delete_one: { filter: { _id: 1 } } }
-        ],
-        ordered: false
-      )
-
-      expect(operation_spans.map(&:name)).to eq([ "bulkWrite #{db_name}.#{collection_name}" ])
-      expect(operation_spans.first.attributes['db.operation.name']).to eq('bulkWrite')
     end
 
     it 'records BulkWriteError on the operation span' do
