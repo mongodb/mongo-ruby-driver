@@ -445,19 +445,20 @@ module Mongo
                         else
                           self.write_concern
                         end
-        Operation::DropDatabase.new({
-                                      selector: operation,
-                                      db_name: name,
-                                      write_concern: write_concern,
-                                      session: session
-                                    }).execute(
-                                      next_primary(nil, session),
-                                      context: Operation::Context.new(
-                                        client: client,
-                                        session: session,
-                                        operation_timeouts: operation_timeouts(options)
-                                      )
-                                    )
+        context = Operation::Context.new(
+          client: client,
+          session: session,
+          operation_timeouts: operation_timeouts(options)
+        )
+        op = Operation::DropDatabase.new(
+          selector: operation,
+          db_name: name,
+          write_concern: write_concern,
+          session: session
+        )
+        tracer.trace_operation(op, context, op_name: 'dropDatabase') do
+          op.execute(next_primary(nil, session), context: context)
+        end
       end
     end
 

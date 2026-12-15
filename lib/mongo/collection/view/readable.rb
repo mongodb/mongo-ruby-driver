@@ -306,7 +306,7 @@ module Mongo
               session: session,
               comment: opts[:comment]
             )
-            tracer.trace_operation(operation, context, op_name: 'estimatedDocumentCount') do
+            tracer.trace_operation(operation, context) do
               read_with_retry(session, selector, context) do |server|
                 result = operation.execute(server, context: context)
                 result.n.to_i

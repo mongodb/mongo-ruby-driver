@@ -75,18 +75,22 @@ module Mongo
       def collection_names(options = {})
         @batch_size = options[:batch_size]
         session = client.get_session(options)
+        opts = options.merge(name_only: true)
         context = Operation::Context.new(
           client: client,
           session: session,
-          operation_timeouts: operation_timeouts(options)
+          operation_timeouts: operation_timeouts(opts)
         )
+        op = initial_query_op(session, opts)
 
-        cursor = read_with_retry_cursor(session, ServerSelector.primary, self, context: context) do |server|
-          send_initial_query(server, session, context, options.merge(name_only: true))
+        tracer.trace_operation(op, context, op_name: 'listCollections') do
+          cursor = read_with_retry_cursor(session, ServerSelector.primary, self, context: context) do |server|
+            send_initial_query(server, session, context, opts)
+          end
+
+          cursor.map { |info| info['name'] }
+                .reject { |name| name.start_with?('system.') || name.include?('$') }
         end
-
-        cursor.map { |info| info['name'] }
-              .reject { |name| name.start_with?('system.') || name.include?('$') }
       end
 
       # Get info on all the collections in the database.
