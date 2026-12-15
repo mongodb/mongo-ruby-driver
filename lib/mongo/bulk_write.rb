@@ -42,9 +42,31 @@ module Mongo
                    :cluster,
                    :write_with_retry,
                    :nro_write_with_retry,
-                   :next_primary
+                   :next_primary,
+                   :tracer
 
     def_delegators :database, :client
+
+    # @return [ String ] The database name for operation tracing.
+    #
+    # @api private
+    def db_name
+      database.name
+    end
+
+    # @return [ String ] The collection name for operation tracing.
+    #
+    # @api private
+    def coll_name
+      collection.name
+    end
+
+    # @return [ nil ] Bulk writes do not operate on a cursor.
+    #
+    # @api private
+    def cursor_id
+      nil
+    end
 
     # Execute the bulk write operation.
     #
@@ -60,44 +82,52 @@ module Mongo
       operations = op_combiner.combine
       validate_requests!
       deadline = calculate_deadline
+      op_name = tracing_operation_name(operations)
 
       client.with_session(@options) do |session|
-        operations.each do |operation|
-          context = Operation::Context.new(
-            client: client,
-            session: session,
-            operation_timeouts: operation_timeouts(deadline)
-          )
-          if single_statement?(operation)
-            write_concern = write_concern(session)
-            write_with_retry(write_concern, context: context) do |connection, txn_num, context|
-              execute_operation(
-                operation.keys.first,
-                operation.values.flatten,
-                connection,
-                context,
-                operation_id,
-                result_combiner,
-                session,
-                txn_num
-              )
-            end
-          else
-            nro_write_with_retry(write_concern, context: context) do |connection, _txn_num, context|
-              execute_operation(
-                operation.keys.first,
-                operation.values.flatten,
-                connection,
-                context,
-                operation_id,
-                result_combiner,
-                session
-              )
+        span_context = Operation::Context.new(
+          client: client,
+          session: session,
+          operation_timeouts: operation_timeouts(deadline)
+        )
+        tracer.trace_operation(self, span_context, op_name: op_name) do
+          operations.each do |operation|
+            context = Operation::Context.new(
+              client: client,
+              session: session,
+              operation_timeouts: operation_timeouts(deadline)
+            )
+            if single_statement?(operation)
+              write_concern = write_concern(session)
+              write_with_retry(write_concern, context: context) do |connection, txn_num, context|
+                execute_operation(
+                  operation.keys.first,
+                  operation.values.flatten,
+                  connection,
+                  context,
+                  operation_id,
+                  result_combiner,
+                  session,
+                  txn_num
+                )
+              end
+            else
+              nro_write_with_retry(write_concern, context: context) do |connection, _txn_num, context|
+                execute_operation(
+                  operation.keys.first,
+                  operation.values.flatten,
+                  connection,
+                  context,
+                  operation_id,
+                  result_combiner,
+                  session
+                )
+              end
             end
           end
+          result_combiner.result
         end
       end
-      result_combiner.result
     end
 
     # Create the new bulk write operation.
@@ -172,6 +202,32 @@ module Mongo
     SINGLE_STATEMENT_OPS = %i[delete_one
                               update_one
                               insert_one].freeze
+
+    TRACING_OP_MAP = {
+      insert_one: 'insert',
+      update_one: 'update',
+      update_many: 'update',
+      replace_one: 'update',
+      delete_one: 'delete',
+      delete_many: 'delete',
+    }.freeze
+
+    # Derives the OpenTelemetry db.operation.name for the bulk write: the
+    # single write type's name when every model maps to the same write type,
+    # or 'bulkWrite' when the models are mixed.
+    def tracing_operation_name(operations)
+      derived = nil
+      operations.each do |operation|
+        key = operation.each_key { |k| break k } # rubocop:disable Lint/UnreachableLoop -- first key only
+        type = TRACING_OP_MAP[key] || 'bulkWrite'
+        if derived.nil?
+          derived = type
+        elsif derived != type
+          return 'bulkWrite'
+        end
+      end
+      derived || 'bulkWrite'
+    end
 
     # @return [ Float | nil ] Deadline for the batch of operations, if set.
     def calculate_deadline
