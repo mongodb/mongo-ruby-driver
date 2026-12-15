@@ -411,7 +411,7 @@ module Mongo
           session: session,
           comment: opts[:comment]
         )
-        op_name = opts[:op_name] || 'command'
+        op_name = opts[:op_name] || 'runCommand'
         tracer.trace_operation(operation, context, op_name: op_name) do
           read_with_retry(session, preference, context) do |server|
             operation.execute(server, context: context)

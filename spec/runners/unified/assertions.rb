@@ -384,13 +384,15 @@ module Unified
                   "Actual value #{actual} does not match entity #{expected_v} with value #{result}"
           end
         when '$$lte'
-          if actual.nil? || actual > expected_v
+          actual_num = unwrap_bson_int(actual)
+          expected_num = unwrap_bson_int(expected_v)
+          if !actual_num.is_a?(Numeric) || !expected_num.is_a?(Numeric) || actual_num > expected_num
             raise Error::ResultMismatch, "Actual value #{actual} should be less than or equal to #{expected_v}"
           end
         when '$$gte'
-          actual_num = (actual.is_a?(BSON::Int64) || actual.is_a?(BSON::Int32)) ? actual.value : actual
-          expected_num = (expected_v.is_a?(BSON::Int64) || expected_v.is_a?(BSON::Int32)) ? expected_v.value : expected_v
-          if !actual_num.is_a?(Numeric) || actual_num < expected_num
+          actual_num = unwrap_bson_int(actual)
+          expected_num = unwrap_bson_int(expected_v)
+          if !actual_num.is_a?(Numeric) || !expected_num.is_a?(Numeric) || actual_num < expected_num
             raise Error::ResultMismatch, "Actual value #{actual} should be greater than or equal to #{expected_v}"
           end
         when '$$matchAsDocument'
@@ -458,6 +460,12 @@ module Unified
       expected_nested_spans.each_with_index do |nested_expected, i|
         assert_span_matches(actual.nested[i], nested_expected)
       end
+    end
+
+    private
+
+    def unwrap_bson_int(value)
+      (value.is_a?(BSON::Int64) || value.is_a?(BSON::Int32)) ? value.value : value
     end
   end
 end

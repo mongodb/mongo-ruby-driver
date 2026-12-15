@@ -47,6 +47,10 @@ module Mongo
 
     def_delegators :database, :client
 
+    # BulkWrite implements the db_name, coll_name, and cursor_id readers
+    # expected by OperationTracer so it can be traced directly without
+    # allocating a wrapper operation object.
+
     # @return [ String ] The database name for operation tracing.
     #
     # @api private
@@ -82,15 +86,9 @@ module Mongo
       operations = op_combiner.combine
       validate_requests!
       deadline = calculate_deadline
-      op_name = tracing_operation_name(operations)
 
       client.with_session(@options) do |session|
-        span_context = Operation::Context.new(
-          client: client,
-          session: session,
-          operation_timeouts: operation_timeouts(deadline)
-        )
-        tracer.trace_operation(self, span_context, op_name: op_name) do
+        with_tracing(session, deadline, operations) do
           operations.each do |operation|
             context = Operation::Context.new(
               client: client,
@@ -211,13 +209,33 @@ module Mongo
       delete_one: 'delete',
       delete_many: 'delete',
     }.freeze
+    private_constant :TRACING_OP_MAP
+
+    # Runs the block inside an operation span when tracing is enabled,
+    # avoiding context and name derivation overhead when tracing is off.
+    def with_tracing(session, deadline, operations, &block)
+      return yield unless tracer.enabled?
+
+      span_context = Operation::Context.new(
+        client: client,
+        session: session,
+        operation_timeouts: operation_timeouts(deadline)
+      )
+      tracer.trace_operation(self, span_context, op_name: tracing_operation_name(operations), &block)
+    end
 
     # Derives the OpenTelemetry db.operation.name for the bulk write: the
     # single write type's name when every model maps to the same write type,
     # or 'bulkWrite' when the models are mixed.
+    #
+    # @param [ Array<Hash> ] operations Combined operation groups keyed by Symbol.
+    #
+    # @return [ String ] The derived operation name.
     def tracing_operation_name(operations)
       derived = nil
       operations.each do |operation|
+        # Combined groups are keyed by Symbol, so read the Symbol key directly
+        # rather than converting to String via OpenTelemetry.first_key.
         key = operation.each_key { |k| break k } # rubocop:disable Lint/UnreachableLoop -- first key only
         type = TRACING_OP_MAP[key] || 'bulkWrite'
         if derived.nil?

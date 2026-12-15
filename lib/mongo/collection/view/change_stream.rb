@@ -323,6 +323,10 @@ module Mongo
           options[:max_await_time_ms]
         end
 
+        # ChangeStream implements the db_name, coll_name, and cursor_id readers
+        # expected by OperationTracer so #create_cursor! can trace the stream
+        # directly without allocating a duplicate Operation::Aggregate.
+
         # @return [ String ] The database name for operation tracing.
         #
         # @api private
