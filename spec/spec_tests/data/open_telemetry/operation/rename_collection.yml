@@ -1,0 +1,95 @@
+description: operation rename_collection
+schemaVersion: '1.27'
+runOnRequirements:
+  - minServerVersion: "4.4"
+createEntities:
+  - client:
+      id: &client0 client0
+      useMultipleMongoses: false
+      observeTracingMessages:
+        enableCommandPayload: true
+  - database:
+      id: &database0 database0
+      client: *client0
+      databaseName: &database0Name operation-rename-collection
+  - collection:
+      id: &collection0 collection0
+      database: *database0
+      collectionName: &collection0Name test
+
+# initialData seeds the rename target so that the dropCollection operation below always has a
+# collection to drop, and so that the fixture is repeatable within a single process.
+initialData:
+  - collectionName: *collection0Name
+    databaseName: *database0Name
+    documents: []
+  - collectionName: test1
+    databaseName: *database0Name
+    documents: []
+
+tests:
+  - description: renameCollection
+    operations:
+      # Drop the rename target first so the test is repeatable against a persistent server.
+      - name: dropCollection
+        object: *database0
+        arguments:
+          collection: test1
+      - name: rename
+        object: *collection0
+        arguments:
+          to: test1
+
+    expectTracingMessages:
+      - client: *client0
+        ignoreExtraSpans: false
+        spans:
+          - name: dropCollection operation-rename-collection.test1
+            attributes:
+              db.system.name: mongodb
+              db.namespace: *database0Name
+              db.collection.name: test1
+              db.operation.name: dropCollection
+              db.operation.summary: dropCollection operation-rename-collection.test1
+            nested:
+              - name: drop
+                attributes:
+                  db.system.name: mongodb
+                  db.namespace: *database0Name
+                  db.collection.name: test1
+                  db.command.name: drop
+                  db.query.summary: drop operation-rename-collection.test1
+          - name: renameCollection operation-rename-collection.test
+            attributes:
+              db.system.name: mongodb
+              db.namespace: *database0Name
+              db.collection.name: *collection0Name
+              db.operation.name: renameCollection
+              db.operation.summary: renameCollection operation-rename-collection.test
+            nested:
+              # renameCollection is an admin command: the command span targets the admin
+              # database and carries the full source namespace as the command value.
+              - name: renameCollection
+                attributes:
+                  db.system.name: mongodb
+                  db.namespace: admin
+                  db.collection.name: { $$exists: false }
+                  db.command.name: renameCollection
+                  network.transport: tcp
+                  db.mongodb.cursor_id: { $$exists: false }
+                  db.response.status_code: { $$exists: false }
+                  exception.message: { $$exists: false }
+                  exception.type: { $$exists: false }
+                  exception.stacktrace: { $$exists: false }
+                  server.address: { $$type: string }
+                  server.port: { $$type: [ int, long ] }
+                  db.query.summary: renameCollection admin
+                  db.query.text:
+                    $$matchAsDocument:
+                      $$matchAsRoot:
+                        renameCollection: operation-rename-collection.test
+                        to: operation-rename-collection.test1
+                  db.mongodb.server_connection_id:
+                    $$type: [ int, long ]
+                  db.mongodb.driver_connection_id:
+                    $$type: [ int, long ]

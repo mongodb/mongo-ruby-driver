@@ -1,0 +1,116 @@
+description: operation run_command
+schemaVersion: '1.27'
+runOnRequirements:
+  - minServerVersion: "4.4"
+createEntities:
+  - client:
+      id: &client0 client0
+      useMultipleMongoses: false
+      observeTracingMessages:
+        enableCommandPayload: true
+  - database:
+      id: &database0 database0
+      client: *client0
+      databaseName: &database0Name operation-run-command
+  - collection:
+      id: &collection0 collection0
+      database: *database0
+      collectionName: &collection0Name test
+
+initialData:
+  - collectionName: *collection0Name
+    databaseName: *database0Name
+    documents:
+      - { _id: 1 }
+
+tests:
+  - description: runCommand reports runCommand regardless of the command sent
+    operations:
+      - name: runCommand
+        object: *database0
+        arguments:
+          command: { ping: 1 }
+          commandName: ping
+
+    expectTracingMessages:
+      - client: *client0
+        ignoreExtraSpans: false
+        spans:
+          # The operation is not executed on a collection, so the span name carries only the
+          # database name and db.collection.name is omitted.
+          - name: runCommand operation-run-command
+            attributes:
+              db.system.name: mongodb
+              db.namespace: *database0Name
+              db.collection.name: { $$exists: false }
+              db.operation.name: runCommand
+              db.operation.summary: runCommand operation-run-command
+            nested:
+              - name: ping
+                attributes:
+                  db.system.name: mongodb
+                  db.namespace: *database0Name
+                  db.collection.name: { $$exists: false }
+                  db.command.name: ping
+                  network.transport: tcp
+                  db.mongodb.cursor_id: { $$exists: false }
+                  db.response.status_code: { $$exists: false }
+                  exception.message: { $$exists: false }
+                  exception.type: { $$exists: false }
+                  exception.stacktrace: { $$exists: false }
+                  server.address: { $$type: string }
+                  server.port: { $$type: [ int, long ] }
+                  db.query.summary: ping operation-run-command
+                  db.query.text:
+                    $$matchAsDocument:
+                      $$matchAsRoot:
+                        ping: 1
+                  db.mongodb.server_connection_id:
+                    $$type: [ int, long ]
+                  db.mongodb.driver_connection_id:
+                    $$type: [ int, long ]
+
+  - description: document-returning runCommand on a collection-targeting command
+    operations:
+      - name: runCommand
+        object: *database0
+        arguments:
+          command: { count: *collection0Name }
+          commandName: count
+    expectTracingMessages:
+      - client: *client0
+        ignoreExtraSpans: false
+        spans:
+          # Both generic command helpers report the collection the command targets,
+          # whether the helper returns a document or a cursor.
+          - name: runCommand operation-run-command.test
+            attributes:
+              db.system.name: mongodb
+              db.namespace: *database0Name
+              db.collection.name: *collection0Name
+              db.operation.name: runCommand
+              db.operation.summary: runCommand operation-run-command.test
+            nested:
+              - name: count
+                attributes:
+                  db.system.name: mongodb
+                  db.namespace: *database0Name
+                  db.collection.name: *collection0Name
+                  db.command.name: count
+                  network.transport: tcp
+                  db.mongodb.cursor_id: { $$exists: false }
+                  db.response.status_code: { $$exists: false }
+                  exception.message: { $$exists: false }
+                  exception.type: { $$exists: false }
+                  exception.stacktrace: { $$exists: false }
+                  server.address: { $$type: string }
+                  server.port: { $$type: [ int, long ] }
+                  db.query.summary: count operation-run-command.test
+                  db.query.text:
+                    $$matchAsDocument:
+                      $$matchAsRoot:
+                        count: *collection0Name
+                  db.mongodb.server_connection_id:
+                    $$type: [ int, long ]
+                  db.mongodb.driver_connection_id:
+                    $$type: [ int, long ]
