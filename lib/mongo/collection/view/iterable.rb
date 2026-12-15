@@ -86,7 +86,7 @@ module Mongo
             view: self
           )
           op = initial_query_op(session)
-          tracer.trace_operation(op, context) do
+          tracer.trace_operation(op, context, op_name: tracing_op_name) do
             if respond_to?(:write?, true) && write?
               retry_enabled = collection.client.options[:retry_writes] != false
               with_overload_retry(context: context, retry_enabled: retry_enabled) do
@@ -233,6 +233,10 @@ module Mongo
         def oplog_replay
           v = options[:oplog_replay]
           v.nil? ? collection.options[:oplog_replay] : v
+        end
+
+        def tracing_op_name
+          nil
         end
       end
     end

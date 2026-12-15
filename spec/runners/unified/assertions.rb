@@ -387,6 +387,12 @@ module Unified
           if actual.nil? || actual > expected_v
             raise Error::ResultMismatch, "Actual value #{actual} should be less than or equal to #{expected_v}"
           end
+        when '$$gte'
+          actual_num = (actual.is_a?(BSON::Int64) || actual.is_a?(BSON::Int32)) ? actual.value : actual
+          expected_num = (expected_v.is_a?(BSON::Int64) || expected_v.is_a?(BSON::Int32)) ? expected_v.value : expected_v
+          if !actual_num.is_a?(Numeric) || actual_num < expected_num
+            raise Error::ResultMismatch, "Actual value #{actual} should be greater than or equal to #{expected_v}"
+          end
         when '$$matchAsDocument'
           actual_v = BSON::ExtJSON.parse(actual)
           match_as_root = false

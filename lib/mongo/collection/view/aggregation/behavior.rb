@@ -76,13 +76,17 @@ module Mongo
           def perform_setup(view, options, forbid: [])
             @view = view
 
+            options = options.dup
             @timeout_ms = options.delete(:timeout_ms)
+            @tracing_op_name = options.delete(:op_name)
             @options = BSON::Document.new(options).freeze
 
             yield
 
             validate_timeout_mode!(options, forbid: forbid)
           end
+
+          attr_reader :tracing_op_name
 
           def server_selector
             @view.server_selector

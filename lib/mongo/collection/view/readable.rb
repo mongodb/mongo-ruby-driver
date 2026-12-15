@@ -249,7 +249,7 @@ module Mongo
           opts = opts.slice(:hint, :max_time_ms, :read, :collation, :session, :comment, :timeout_ms)
           opts[:collation] ||= collation
 
-          first = aggregate(pipeline, opts).first
+          first = aggregate(pipeline, opts.merge(op_name: 'countDocuments')).first
           return 0 unless first
 
           first['n'].to_i

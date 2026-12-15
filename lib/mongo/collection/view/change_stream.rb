@@ -345,36 +345,39 @@ module Mongo
                                            operation_timeouts: timeout_ms ? { operation_timeout_ms: timeout_ms } : operation_timeouts)
 
           start_at_operation_time = nil
+          op = initial_query_op(session, view.read_preference)
 
-          @cursor = read_with_retry_cursor(session, server_selector, self, context: context) do |server|
-            if server.load_balancer?
-              # In load balanced topology, manually check out a connection
-              # so it remains checked out and pinned to the cursor.
-              server.pool.with_cursor_connection(context: context) do |connection|
-                result = send_initial_query(connection, context)
+          @cursor = tracer.trace_operation(op, context, op_name: 'watch') do
+            read_with_retry_cursor(session, server_selector, self, context: context) do |server|
+              if server.load_balancer?
+                # In load balanced topology, manually check out a connection
+                # so it remains checked out and pinned to the cursor.
+                server.pool.with_cursor_connection(context: context) do |connection|
+                  result = send_initial_query(connection, context)
 
-                start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
-                                            doc['operationTime']
-                                          else
-                                            nil
-                                          end
-                result
-              end
-            else
-              server.with_connection do |connection|
-                result = send_initial_query(connection, context)
+                  start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
+                                              doc['operationTime']
+                                            else
+                                              nil
+                                            end
+                  result
+                end
+              else
+                server.with_connection do |connection|
+                  result = send_initial_query(connection, context)
 
-                start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
-                                            doc['operationTime']
-                                          else
-                                            # The above may set @start_at_operation_time to nil
-                                            # if it was not in the document for some reason,
-                                            # for consistency set it to nil here as well.
-                                            # NB: since this block may be executed more than once, each
-                                            # execution must write to start_at_operation_time either way.
-                                            nil
-                                          end
-                result
+                  start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
+                                              doc['operationTime']
+                                            else
+                                              # The above may set @start_at_operation_time to nil
+                                              # if it was not in the document for some reason,
+                                              # for consistency set it to nil here as well.
+                                              # NB: since this block may be executed more than once, each
+                                              # execution must write to start_at_operation_time either way.
+                                              nil
+                                            end
+                  result
+                end
               end
             end
           end
