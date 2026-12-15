@@ -146,4 +146,51 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
       expect(op_span.attributes).not_to have_key('db.collection.name')
     end
   end
+
+  describe 'Database#aggregate' do
+    it 'reports aggregate without db.collection.name' do
+      client.database.aggregate([ { '$listLocalSessions' => {} } ]).to_a
+
+      expect(operation_spans.map(&:name)).to eq([ "aggregate #{db_name}" ])
+      op_span = operation_spans.first
+      expect(op_span.attributes['db.operation.name']).to eq('aggregate')
+      expect(op_span.attributes).not_to have_key('db.collection.name')
+    end
+  end
+
+  describe 'Database#watch' do
+    require_topology :replica_set, :sharded, :load_balanced
+
+    it 'reports watch on the database without db.collection.name' do
+      stream = client.database.watch
+      begin
+        expect(operation_spans.map(&:name)).to eq([ "watch #{db_name}" ])
+        op_span = operation_spans.first
+        expect(op_span.attributes['db.operation.name']).to eq('watch')
+        expect(op_span.attributes['db.namespace']).to eq(db_name)
+        expect(op_span.attributes).not_to have_key('db.collection.name')
+        expect(op_span.attributes['db.mongodb.cursor_id']).to be > 0
+      ensure
+        stream.close
+      end
+    end
+  end
+
+  describe 'Client#watch' do
+    require_topology :replica_set, :sharded, :load_balanced
+
+    it 'reports watch on admin without db.collection.name' do
+      stream = client.watch
+      begin
+        expect(operation_spans.map(&:name)).to eq([ 'watch admin' ])
+        op_span = operation_spans.first
+        expect(op_span.attributes['db.operation.name']).to eq('watch')
+        expect(op_span.attributes['db.namespace']).to eq('admin')
+        expect(op_span.attributes).not_to have_key('db.collection.name')
+        expect(op_span.attributes['db.mongodb.cursor_id']).to be > 0
+      ensure
+        stream.close
+      end
+    end
+  end
 end
