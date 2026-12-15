@@ -149,7 +149,7 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
 
   describe 'Database#aggregate' do
     it 'reports aggregate without db.collection.name' do
-      client.database.aggregate([ { '$listLocalSessions' => {} } ]).to_a
+      client.database.aggregate([ { '$listLocalSessions' => {} }, { '$limit' => 1 } ]).to_a
 
       expect(operation_spans.map(&:name)).to eq([ "aggregate #{db_name}" ])
       op_span = operation_spans.first

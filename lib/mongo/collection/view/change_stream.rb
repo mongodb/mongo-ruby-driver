@@ -323,6 +323,29 @@ module Mongo
           options[:max_await_time_ms]
         end
 
+        # @return [ String ] The database name for operation tracing.
+        #
+        # @api private
+        def db_name
+          database.name
+        end
+
+        # @return [ String | nil ] The collection name for operation tracing,
+        #   or nil for database and cluster change streams.
+        #
+        # @api private
+        def coll_name
+          for_collection? ? collection.name : nil
+        end
+
+        # @return [ nil ] Opening a change stream does not operate on an
+        #   existing cursor.
+        #
+        # @api private
+        def cursor_id
+          nil
+        end
+
         private
 
         def for_cluster?
@@ -345,9 +368,8 @@ module Mongo
                                            operation_timeouts: timeout_ms ? { operation_timeout_ms: timeout_ms } : operation_timeouts)
 
           start_at_operation_time = nil
-          op = initial_query_op(session, view.read_preference)
 
-          @cursor = tracer.trace_operation(op, context, op_name: 'watch') do
+          @cursor = tracer.trace_operation(self, context, op_name: 'watch') do
             read_with_retry_cursor(session, server_selector, self, context: context) do |server|
               if server.load_balancer?
                 # In load balanced topology, manually check out a connection
