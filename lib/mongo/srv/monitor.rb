@@ -73,7 +73,10 @@ module Mongo
             @resolver.get_records(
               @srv_uri.query_hostname,
               @srv_uri.uri_options[:srv_service_name] || options[:srv_service_name],
-              @srv_uri.uri_options[:srv_max_hosts] || @options[:srv_max_hosts]
+              @srv_uri.uri_options[:srv_max_hosts] || @options[:srv_max_hosts],
+              srv_allowed_hosts_suffix: options[:srv_allowed_hosts_suffix] ||
+                @srv_uri.uri_options[:srv_allowed_hosts_suffix],
+              srv_host_validator: options[:srv_host_validator]
             )
           end
         rescue Resolv::ResolvTimeout => e
@@ -98,7 +101,7 @@ module Mongo
           return
         end
 
-        @cluster.set_server_list(last_result.address_strs)
+        @cluster.set_server_list(last_result.addresses)
       end
 
       def scan_interval

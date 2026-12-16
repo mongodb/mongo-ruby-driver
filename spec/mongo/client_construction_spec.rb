@@ -1288,7 +1288,7 @@ describe Mongo::Client do
             expect { client }
               .to raise_error(
                 ArgumentError,
-                /Conflicting client options: direct_connection=true and connect=replica_set/
+                /Conflicting client options: direct_connection=true and a connect option other than direct/
               )
           end
         end
@@ -1300,7 +1300,7 @@ describe Mongo::Client do
 
           it 'is rejected' do
             expect { client }
-              .to raise_error(ArgumentError, /Conflicting client options: direct_connection=true and connect=sharded/)
+              .to raise_error(ArgumentError, /Conflicting client options: direct_connection=true and a connect option other than direct/)
           end
         end
 
@@ -1402,7 +1402,7 @@ describe Mongo::Client do
 
             it 'is rejected' do
               expect { client }
-                .to raise_error(ArgumentError, /connect=#{v} cannot be used with load_balanced=true/)
+                .to raise_error(ArgumentError, /A connect option other than load_balanced cannot be used with load_balanced=true/)
             end
           end
         end
@@ -1454,7 +1454,7 @@ describe Mongo::Client do
               expect { client }
                 .to raise_error(
                   ArgumentError,
-                  /Conflicting client options: direct_connection=true and connect=load_balanced/
+                  /Conflicting client options: direct_connection=true and a connect option other than direct/
                 )
             end
           end
@@ -1479,7 +1479,7 @@ describe Mongo::Client do
 
             it 'is rejected' do
               expect { client }
-                .to raise_error(ArgumentError, /connect=replica_set cannot be used with load_balanced=true/)
+                .to raise_error(ArgumentError, /A connect option other than load_balanced cannot be used with load_balanced=true/)
             end
           end
 
@@ -1561,6 +1561,28 @@ describe Mongo::Client do
               .to raise_error(ArgumentError, /:srv_service_name cannot be used on non-SRV URI/)
           end
         end
+
+        context 'srv_allowed_hosts_suffix with non-SRV URI' do
+          let(:client) do
+            new_local_client_nmio(SINGLE_CLIENT, srv_allowed_hosts_suffix: '.example.com')
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_allowed_hosts_suffix cannot be used on non-SRV URI/)
+          end
+        end
+
+        context 'srv_host_validator with non-SRV URI' do
+          let(:client) do
+            new_local_client_nmio(SINGLE_CLIENT, srv_host_validator: ->(_host) { true })
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_host_validator cannot be used on non-SRV URI/)
+          end
+        end
       end
 
       context 'with SRV lookups mocked at Resolver' do
@@ -1569,6 +1591,9 @@ describe Mongo::Client do
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:address_strs).and_return(
               [ ClusterConfig.instance.primary_address_str ]
+            )
+            allow(result).to receive(:addresses).and_return(
+              [ Mongo::Address.new(ClusterConfig.instance.primary_address_str) ]
             )
           end
         end
@@ -1607,6 +1632,77 @@ describe Mongo::Client do
           it 'is accepted and sets srv_service_name' do
             expect { client }.not_to raise_error
             expect(client.options[:srv_service_name]).to eq(srv_service_name)
+          end
+        end
+
+        context 'when setting srv_allowed_hosts_suffix' do
+          let(:options) { { srv_allowed_hosts_suffix: 'example.com' } }
+
+          it 'is accepted and sets srv_allowed_hosts_suffix' do
+            expect { client }.not_to raise_error
+            expect(client.options[:srv_allowed_hosts_suffix]).to eq('example.com')
+          end
+        end
+
+        context 'when the SRV suffix contains an underscore' do
+          let(:srv_allowed_hosts_suffix) { '.my_domain.net' }
+          let(:options) { { srv_allowed_hosts_suffix: srv_allowed_hosts_suffix } }
+          let(:srv_result) do
+            result = Mongo::Srv::Result.new(
+              'blogs.my_domain.net',
+              srv_allowed_hosts_suffix: srv_allowed_hosts_suffix
+            )
+            record = double('record', target: 'cluster.my_domain.net', port: 27_017, ttl: 1)
+            result.add_record(record)
+            result
+          end
+
+          let(:client) do
+            allow_any_instance_of(Mongo::Srv::Resolver).to receive(:get_records).and_return(srv_result)
+            allow_any_instance_of(Mongo::Srv::Resolver).to receive(:get_txt_options_string)
+
+            new_local_client_nmio('mongodb+srv://blogs.my_domain.net', options)
+          end
+
+          it 'accepts the suffix and uses the returned SRV host' do
+            expect(client.cluster.addresses.map(&:to_s)).to eq([ 'cluster.my_domain.net:27017' ])
+          end
+        end
+
+        context 'when setting srv_host_validator' do
+          let(:srv_host_validator) { ->(_host) { true } }
+          let(:options) { { srv_host_validator: srv_host_validator } }
+
+          it 'is accepted and sets srv_host_validator' do
+            expect { client }.not_to raise_error
+            expect(client.options[:srv_host_validator]).to eq(srv_host_validator)
+          end
+        end
+
+        context 'when setting a non-callable srv_host_validator' do
+          [ 'not callable', false ].each do |value|
+            context "with value #{value.inspect}" do
+              let(:options) { { srv_host_validator: value } }
+
+              it 'is rejected' do
+                expect { client }
+                  .to raise_error(ArgumentError, /:srv_host_validator must be a callable/)
+              end
+            end
+          end
+        end
+
+        context 'when setting both SRV host validation options' do
+          let(:options) do
+            {
+              srv_allowed_hosts_suffix: '.example.com',
+              srv_host_validator: ->(_host) { true },
+            }
+          end
+
+          it 'is rejected' do
+            expect { client }
+              .to raise_error(ArgumentError, /:srv_allowed_hosts_suffix and :srv_host_validator are mutually exclusive/)
           end
         end
       end
@@ -1696,8 +1792,7 @@ describe Mongo::Client do
               new_local_client_nmio(SINGLE_CLIENT, read: read)
             end.to raise_error(
               Mongo::Error::InvalidReadOption,
-              "Invalid read preference value: #{read}: " \
-              'mode bogus is not one of recognized modes'
+              'Invalid read preference value: the mode is not one of the recognized modes'
             )
           end
 
@@ -1707,7 +1802,7 @@ describe Mongo::Client do
               new_local_client_nmio(SINGLE_CLIENT, read: read)
             end.to raise_error(
               Mongo::Error::InvalidReadOption,
-              "Invalid read preference value: #{read}: mode bogus is not one of recognized modes"
+              'Invalid read preference value: the mode is not one of the recognized modes'
             )
           end
 
@@ -1716,7 +1811,7 @@ describe Mongo::Client do
               new_local_client_nmio(SINGLE_CLIENT, read: 'primary')
             end.to raise_error(
               Mongo::Error::InvalidReadOption,
-              'Invalid read preference value: "primary": ' \
+              'Invalid read preference value: ' \
               'the read preference must be specified as a hash: { mode: "primary" }'
             )
           end
@@ -1726,7 +1821,7 @@ describe Mongo::Client do
               new_local_client_nmio(SINGLE_CLIENT, read: :primary)
             end.to raise_error(
               Mongo::Error::InvalidReadOption,
-              'Invalid read preference value: :primary: ' \
+              'Invalid read preference value: ' \
               'the read preference must be specified as a hash: { mode: :primary }'
             )
           end
@@ -2074,24 +2169,21 @@ describe Mongo::Client do
           expect do
             described_class.new([ 'mongodb://127.0.0.1:27017/test' ])
           end.to raise_error(ArgumentError,
-                             "Host 'mongodb://127.0.0.1:27017/test' should not contain protocol. " \
-                             'Did you mean to not use an array?')
+                             'Host at index 0 should not contain protocol. Did you mean to not use an array?')
         end
 
         it 'raises an error on mongodb+srv://' do
           expect do
             described_class.new([ 'mongodb+srv://127.0.0.1:27017/test' ])
           end.to raise_error(ArgumentError,
-                             "Host 'mongodb+srv://127.0.0.1:27017/test' should not contain protocol. " \
-                             'Did you mean to not use an array?')
+                             'Host at index 0 should not contain protocol. Did you mean to not use an array?')
         end
 
         it 'raises an error on multiple items' do
           expect do
             described_class.new([ '127.0.0.1:27017', 'mongodb+srv://127.0.0.1:27017/test' ])
           end.to raise_error(ArgumentError,
-                             "Host 'mongodb+srv://127.0.0.1:27017/test' should not contain protocol. " \
-                             'Did you mean to not use an array?')
+                             'Host at index 1 should not contain protocol. Did you mean to not use an array?')
         end
 
         it 'raises an error only at beginning of string' do
@@ -2099,15 +2191,13 @@ describe Mongo::Client do
             described_class
               .new([ 'somethingmongodb://127.0.0.1:27017/test', 'mongodb+srv://127.0.0.1:27017/test' ])
           end.to raise_error(ArgumentError,
-                             "Host 'mongodb+srv://127.0.0.1:27017/test' should not contain protocol. " \
-                             'Did you mean to not use an array?')
+                             'Host at index 1 should not contain protocol. Did you mean to not use an array?')
         end
 
         it 'raises an error with different case' do
           expect { described_class.new([ 'MongOdB://127.0.0.1:27017/test' ]) }
             .to raise_error(ArgumentError,
-                            "Host 'MongOdB://127.0.0.1:27017/test' should not contain protocol. " \
-                            'Did you mean to not use an array?')
+                            'Host at index 0 should not contain protocol. Did you mean to not use an array?')
         end
       end
     end
@@ -2243,6 +2333,13 @@ describe Mongo::Client do
     context 'when providing nil' do
       it 'returns the cloned client' do
         expect(client.with(nil)).to eq(client)
+      end
+    end
+
+    context 'when an invalid SRV suffix is provided' do
+      it 'rejects the suffix before rebuilding the cluster' do
+        expect { client.with(srv_allowed_hosts_suffix: '.') }
+          .to raise_error(ArgumentError, /srvAllowedHostsSuffix must not be empty/)
       end
     end
 

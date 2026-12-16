@@ -68,11 +68,11 @@ module Mongo
     # @note Cluster should never be directly instantiated outside of a Client.
     #
     # @note When connecting to a mongodb+srv:// URI, the client expands such a
-    #   URI into a list of servers and passes that list to the Cluster
+    #   URI into structured addresses and passes them to the Cluster
     #   constructor. When connecting to a standalone mongod, the Cluster
     #   constructor receives the corresponding address as an array of one string.
     #
-    # @param [ Array<String> ] seeds The addresses of the configured servers
+    # @param [ Array<String | Address> ] seeds The addresses of the configured servers
     # @param [ Monitoring ] monitoring The monitoring.
     # @param [ Hash ] options Options. Client constructor forwards its
     #   options to Cluster constructor, although Cluster recognizes
@@ -165,7 +165,8 @@ module Mongo
         Monitoring::Event::TopologyOpening.new(opening_topology)
       )
 
-      @seeds = seeds = seeds.uniq
+      seeds = seeds.uniq(&:to_s)
+      @seeds = seeds.map(&:to_s)
       servers = seeds.map do |seed|
         # Server opening events must be sent after topology change events.
         # Therefore separate server addition, done here before topology change
@@ -658,24 +659,24 @@ module Mongo
     # list of server addresses, and adds servers for any addresses in the
     # argument which are not already in the cluster.
     #
-    # @param [ Array<String> ] server_address_strs List of server addresses
+    # @param [ Array<String | Address> ] server_addresses List of server addresses
     #    to sync the cluster servers to.
     #
     # @api private
-    def set_server_list(server_address_strs)
+    def set_server_list(server_addresses)
       @sdam_flow_lock.synchronize do
         # If one of the new addresses is not in the current servers list,
         # add it to the servers list.
-        server_address_strs.each do |address_str|
-          add(address_str) unless servers_list.any? { |server| server.address.seed == address_str }
+        server_addresses.each do |address|
+          add(address) unless servers_list.any? { |server| address_matches?(server.address, address) }
         end
 
         # If one of the servers' addresses are not in the new address list,
         # remove that server from the servers list.
         servers_list.each do |server|
-          unless server_address_strs.any? { |address_str| server.address.seed == address_str }
-            remove(server.address.seed)
-          end
+          next if server_addresses.any? { |address| address_matches?(server.address, address) }
+
+          remove(server.address)
         end
       end
     end
@@ -789,7 +790,7 @@ module Mongo
     # @example Add the server for the address to the cluster.
     #   cluster.add('127.0.0.1:27018')
     #
-    # @param [ String ] host The address of the server to add.
+    # @param [ String | Address ] host The address of the server to add.
     #
     # @option options [ Boolean ] :monitor For internal driver use only:
     #   whether to monitor the newly added server.
@@ -798,7 +799,13 @@ module Mongo
     #
     # @since 2.0.0
     def add(host, add_options = nil)
-      address = Address.new(host, options)
+      if host.is_a?(Address)
+        address = host.with_options(options)
+      else
+        return if addresses.any? { |existing| existing.matches_seed?(host) }
+
+        address = Address.new(host, options)
+      end
       return if addresses.include?(address)
 
       opts = options.merge(monitor: false)
@@ -831,7 +838,7 @@ module Mongo
     # @example Remove the server from the cluster.
     #   server.remove('127.0.0.1:27017')
     #
-    # @param [ String ] host The host/port or socket address.
+    # @param [ String | Address ] host The host/port or socket address.
     # @param [ true | false ] disconnect Whether to disconnect the servers
     #   being removed. For internal driver use only.
     #
@@ -845,7 +852,11 @@ module Mongo
     #
     # @since 2.0.0
     def remove(host, disconnect: true)
-      address = Address.new(host)
+      address = if host.is_a?(Address)
+                  host
+                else
+                  addresses.find { |existing| existing.matches_seed?(host) } || Address.new(host)
+                end
       removed_servers = []
       @update_lock.synchronize do
         @servers.delete_if do |server|
@@ -967,6 +978,13 @@ module Mongo
     end
 
     private
+
+    def address_matches?(address, seed)
+      return address == seed if seed.is_a?(Address)
+      return true if address.matches_seed?(seed)
+
+      address == Address.new(seed)
+    end
 
     # @api private
     def start_stop_srv_monitor

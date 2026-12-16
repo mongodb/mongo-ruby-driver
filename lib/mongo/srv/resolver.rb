@@ -27,6 +27,23 @@ module Mongo
       #   before querying SRV records.
       RECORD_PREFIX = '_mongodb._tcp.'
 
+      # @return [ String ] DNS_QUERY_FAILED Error message used when the DNS
+      #   resolver raises an error. Resolver error messages quote the query
+      #   name, which for a malformed connection string may contain part of a
+      #   credential, so they are replaced with this fixed message.
+      DNS_QUERY_FAILED = 'The DNS query failed'
+
+      # @return [ Array<Class> ] DNS_ERRORS Errors raised by the DNS resolver
+      #   whose messages may quote the query name.
+      DNS_ERRORS = [
+        Resolv::ResolvError,
+        Resolv::ResolvTimeout,
+        Timeout::Error,
+        IOError,
+        SystemCallError,
+        SocketError,
+      ].freeze
+
       # Generates the record prefix with a custom SRV service name if it is
       # provided.
       #
@@ -71,6 +88,8 @@ module Mongo
       #   If nil, 'mongodb' is used.
       # @param [ Integer | nil ] srv_max_hosts The maximum number of records to return.
       #   If this value is nil, return all of the records.
+      # @option srv_allowed_hosts_suffix [ String | nil ] A configured suffix for SRV hosts.
+      # @option srv_host_validator [ Proc | nil ] A callback to validate SRV hosts.
       #
       # @raise [ Mongo::Error::MismatchedDomain ] If the :raise_in_invalid
       #   Resolver option is true and a record with a domain name that does
@@ -79,15 +98,25 @@ module Mongo
       #   option is true and no records are found.
       #
       # @return [ Mongo::Srv::Result ] SRV lookup result.
-      def get_records(hostname, srv_service_name = nil, srv_max_hosts = nil)
+      def get_records(
+        hostname,
+        srv_service_name = nil,
+        srv_max_hosts = nil,
+        srv_allowed_hosts_suffix: nil,
+        srv_host_validator: nil
+      )
         query_name = record_prefix(srv_service_name) + hostname
-        resources = @resolver.getresources(query_name, Resolv::DNS::Resource::IN::SRV)
+        resources = get_resources(query_name, Resolv::DNS::Resource::IN::SRV)
 
         # Collect all of the records into a Result object, raising an error
         # or logging a warning if a record with a mismatched domain is found.
         # Note that in the case a warning is raised, the record is _not_
         # added to the Result object.
-        result = Srv::Result.new(hostname)
+        result = Srv::Result.new(
+          hostname,
+          srv_allowed_hosts_suffix: srv_allowed_hosts_suffix,
+          srv_host_validator: srv_host_validator
+        )
         resources.each do |record|
           result.add_record(record)
         rescue Error::MismatchedDomain => e
@@ -99,17 +128,14 @@ module Mongo
         # If no records are found, either raise an error or log a warning
         # based on the Resolver's :raise_on_invalid option.
         if result.empty?
-          raise Error::NoSRVRecords.new(URI::SRVProtocol::NO_SRV_RECORDS % hostname) if raise_on_invalid?
+          raise Error::NoSRVRecords.new(URI::SRVProtocol::NO_SRV_RECORDS) if raise_on_invalid?
 
-          log_warn(URI::SRVProtocol::NO_SRV_RECORDS % hostname)
-
+          log_warn(URI::SRVProtocol::NO_SRV_RECORDS)
         end
 
         # if srv_max_hosts is in [1, #addresses)
         if (1...result.address_strs.length).include? srv_max_hosts
-          sampled_records = resources.sample(srv_max_hosts)
-          result = Srv::Result.new(hostname)
-          sampled_records.each { |record| result.add_record(record) }
+          result.sample_hosts!(srv_max_hosts)
         end
         result
       end
@@ -123,11 +149,11 @@ module Mongo
       #
       # @raise [ Mongo::Error::InvalidTXTRecord ] If more than one TXT record is found.
       def get_txt_options_string(hostname)
-        records = @resolver.getresources(hostname, Resolv::DNS::Resource::IN::TXT)
+        records = get_resources(hostname, Resolv::DNS::Resource::IN::TXT)
         return nil if records.empty?
 
         if records.length > 1
-          msg = "Only one TXT record is allowed: querying hostname #{hostname} returned #{records.length} records"
+          msg = "Only one TXT record is allowed (found #{records.length})"
 
           raise Error::InvalidTXTRecord, msg
         end
@@ -136,6 +162,22 @@ module Mongo
       end
 
       private
+
+      # Performs a DNS query, replacing any resolver error with a fixed
+      # message. Resolver error messages quote the query name, and the cause
+      # chain would quote it again, so both are dropped. The exception class
+      # is preserved so callers can still distinguish timeouts from other
+      # failures.
+      #
+      # @param [ String ] query_name The name to query.
+      # @param [ Class ] resource_class The record type.
+      #
+      # @return [ Array<Resolv::DNS::Resource> ] The records.
+      def get_resources(query_name, resource_class)
+        @resolver.getresources(query_name, resource_class)
+      rescue *DNS_ERRORS => e
+        raise e.class.new("#{DNS_QUERY_FAILED} (#{e.class})"), cause: nil
+      end
 
       # Checks whether an error should be raised due to either a record with
       # a mismatched domain being found or no records being found.

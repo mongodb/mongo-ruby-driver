@@ -19,6 +19,7 @@ describe Mongo::Srv::Monitor do
       double('result').tap do |result|
         allow(result).to receive(:hostname).and_return(hostname)
         allow(result).to receive(:address_strs).and_return(hosts)
+        allow(result).to receive(:addresses).and_return(hosts.map { |host| Mongo::Address.new(host) })
         allow(result).to receive(:empty?).and_return(false)
         allow(result).to receive(:min_ttl).and_return(nil)
       end
@@ -66,6 +67,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -91,6 +93,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -116,6 +119,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -141,6 +145,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -169,6 +174,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return(new_hosts)
+            allow(result).to receive(:addresses).and_return(new_hosts.map { |host| Mongo::Address.new(host) })
             allow(result).to receive(:empty?).and_return(false)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -214,6 +220,7 @@ describe Mongo::Srv::Monitor do
           double('result').tap do |result|
             allow(result).to receive(:hostname).and_return(hostname)
             allow(result).to receive(:address_strs).and_return([])
+            allow(result).to receive(:addresses).and_return([])
             allow(result).to receive(:empty?).and_return(true)
             allow(result).to receive(:min_ttl).and_return(nil)
           end
@@ -258,6 +265,9 @@ describe Mongo::Srv::Monitor do
     end
 
     context 'when srv_max_hosts is specified' do
+      let(:srv_allowed_hosts_suffix) { nil }
+      let(:srv_host_validator) { nil }
+
       let(:cluster) do
         Mongo::Cluster.new(hosts, Mongo::Monitoring.new, monitoring_io: false)
       end
@@ -266,6 +276,7 @@ describe Mongo::Srv::Monitor do
         double('result').tap do |result|
           allow(result).to receive(:hostname).and_return(hostname)
           allow(result).to receive(:address_strs).and_return([ hosts.first ])
+          allow(result).to receive(:addresses).and_return([ Mongo::Address.new(hosts.first) ])
           allow(result).to receive(:empty?).and_return(false)
           allow(result).to receive(:min_ttl).and_return(nil)
         end
@@ -277,7 +288,9 @@ describe Mongo::Srv::Monitor do
           expect(resolver).to receive(:get_records).at_least(:once).with(
             anything,
             anything,
-            1 # Verify srv_max_hosts=1 is passed
+            1, # Verify srv_max_hosts=1 is passed
+            srv_allowed_hosts_suffix: srv_allowed_hosts_suffix,
+            srv_host_validator: srv_host_validator
           ).and_return(limited_result)
         end
       end
@@ -328,6 +341,52 @@ describe Mongo::Srv::Monitor do
 
           srv_monitor.instance_variable_set(:@resolver, resolver)
 
+          srv_monitor.send(:scan!)
+
+          expect(client.cluster.servers_list.size).to eq(1)
+        end
+      end
+
+      context 'when srv_allowed_hosts_suffix is set on client' do
+        let(:srv_allowed_hosts_suffix) { 'example.com' }
+
+        it 'passes srv_allowed_hosts_suffix to the polling resolver' do
+          expect(Mongo::Srv::Resolver).to receive(:new).at_least(:once).and_return(resolver)
+          client = Mongo::Client.new(
+            'mongodb+srv://test.example.com/',
+            srv_max_hosts: 1,
+            srv_allowed_hosts_suffix: srv_allowed_hosts_suffix,
+            monitoring_io: false,
+            connect: :sharded
+          )
+
+          client.cluster.send(:start_stop_srv_monitor)
+          srv_monitor = client.cluster.instance_variable_get(:@srv_monitor)
+          srv_monitor.stop! if srv_monitor.running?
+          srv_monitor.instance_variable_set(:@resolver, resolver)
+          srv_monitor.send(:scan!)
+
+          expect(client.cluster.servers_list.size).to eq(1)
+        end
+      end
+
+      context 'when srv_host_validator is set on client' do
+        let(:srv_host_validator) { ->(_host) { true } }
+
+        it 'passes srv_host_validator to the polling resolver' do
+          expect(Mongo::Srv::Resolver).to receive(:new).at_least(:once).and_return(resolver)
+          client = Mongo::Client.new(
+            'mongodb+srv://test.example.com/',
+            srv_max_hosts: 1,
+            srv_host_validator: srv_host_validator,
+            monitoring_io: false,
+            connect: :sharded
+          )
+
+          client.cluster.send(:start_stop_srv_monitor)
+          srv_monitor = client.cluster.instance_variable_get(:@srv_monitor)
+          srv_monitor.stop! if srv_monitor.running?
+          srv_monitor.instance_variable_set(:@resolver, resolver)
           srv_monitor.send(:scan!)
 
           expect(client.cluster.servers_list.size).to eq(1)

@@ -97,6 +97,8 @@ module Mongo
       server_monitoring_mode
       server_selection_timeout
       socket_timeout
+      srv_allowed_hosts_suffix
+      srv_host_validator
       srv_max_hosts
       srv_service_name
       ssl
@@ -386,6 +388,25 @@ module Mongo
     #   option.
     # @option options [ String ] :srv_service_name The service name to use in
     #   the SRV DNS query.
+    # @option options [ String ] :srv_allowed_hosts_suffix The allowed domain
+    #   suffix for hosts returned by SRV DNS records, replacing the suffix
+    #   inferred from the SRV URI. This can also be specified as
+    #   `srvAllowedHostsSuffix` in a `mongodb+srv` URI. Use the narrowest suffix
+    #   that covers the deployment, for example `.internal.example.com` rather
+    #   than `.example.com`. Leading and trailing dots are stripped, the suffix
+    #   is converted to an A-label and compared case-insensitively. It must have
+    #   at least two labels, except for reserved single labels such as
+    #   `localhost`, `test`, and `internal`. This option is mutually exclusive
+    #   with :srv_host_validator. WARNING: Modifying the default SRV domain name
+    #   validation can create vulnerabilities.
+    # @option options [ Proc ] :srv_host_validator A synchronous callback that
+    #   receives each normalized A-label SRV hostname and returns true to accept
+    #   it or false to reject it. The callback replaces the default domain and
+    #   hostname-label checks, is mutually exclusive with
+    #   :srv_allowed_hosts_suffix, and is only valid for mongodb+srv URIs.
+    #   Exceptions and non-boolean results fail initial discovery and reject the
+    #   host during polling. The callback must not block. WARNING: Modifying the
+    #   default SRV domain name validation can create vulnerabilities.
     # @option options [ true, false ] :ssl Whether to use TLS.
     # @option options [ String ] :ssl_ca_cert The file containing concatenated
     #   certificate authority certificates used to validate certs passed from the
@@ -531,6 +552,18 @@ module Mongo
     #     encryption key cache, in milliseconds. Must be a non-negative
     #     integer. A value of 0 means the cache never expires. Defaults to
     #     60000.
+    #   - :kms_connect_callback => Proc | Method | #call | nil, a callable
+    #     invoked as call(host, port, timeout_ms) when the driver needs to
+    #     reach a KMS host. It must return an fd-backed IO (a real IO or Socket)
+    #     already connected to host:port (for example, after performing an HTTP
+    #     CONNECT handshake with a proxy). The driver wraps the returned object
+    #     in TLS to the KMS host, and Ruby's OpenSSL requires an fd-backed
+    #     object, so the callback cannot return another OpenSSL::SSL::SSLSocket;
+    #     a TLS-to-proxy connection needs a socketpair bridge. The driver
+    #     bounds the call by the connect budget, so a callback that blocks
+    #     cannot outlive the operation; the callback should still honor
+    #     timeout_ms for its own work. See Mongo::ClientEncryption#initialize
+    #     for a usage example.
     #
     #   Notes on automatic encryption:
     #   - Automatic encryption is an enterprise only feature that only applies
@@ -893,7 +926,7 @@ module Mongo
     # @api private
     def reset_cluster!(monitoring: nil)
       @cluster = Cluster.new(
-        cluster.addresses.map(&:to_s),
+        cluster.addresses,
         monitoring || Monitoring.new,
         cluster_options
       )
@@ -959,7 +992,7 @@ module Mongo
     #
     # @since 2.1.0
     def reconnect
-      addresses = cluster.addresses.map(&:to_s)
+      addresses = cluster.addresses
 
       @connect_lock.synchronize do
         begin
@@ -1317,7 +1350,11 @@ module Mongo
     def process_addresses_string(addresses, options)
       {}.tap do |processed|
         processed[:uri] = uri = URI.get(addresses, options)
-        processed[:addresses] = uri.servers
+        processed[:addresses] = if uri.is_a?(URI::SRVProtocol)
+                                  uri.srv_result.addresses
+                                else
+                                  uri.servers
+                                end
 
         uri_options = uri.client_options.dup
         # Special handing for :write and :write_concern: allow client Ruby
@@ -1345,9 +1382,10 @@ module Mongo
         processed[:addresses] = addresses
         processed[:options] = options
 
-        addresses.each do |addr|
+        addresses.each_with_index do |addr, index|
           if %r{\Amongodb(\+srv)?://}i.match?(addr)
-            raise ArgumentError, "Host '#{addr}' should not contain protocol. Did you mean to not use an array?"
+            raise ArgumentError, "Host at index #{index} should not contain protocol. " \
+                                 'Did you mean to not use an array?'
           end
         end
 
@@ -1478,6 +1516,17 @@ module Mongo
         end
       end
 
+      if opts.key?(:srv_allowed_hosts_suffix) && !opts[:srv_allowed_hosts_suffix].nil?
+        unless opts[:srv_allowed_hosts_suffix].is_a?(String)
+          raise ArgumentError, ':srv_allowed_hosts_suffix must be a string'
+        end
+
+        Srv::Result.normalize_allowed_hosts_suffix(opts[:srv_allowed_hosts_suffix])
+      end
+      if opts.key?(:srv_host_validator) && !opts[:srv_host_validator].nil? && !opts[:srv_host_validator].respond_to?(:call)
+        raise ArgumentError, ':srv_host_validator must be a callable'
+      end
+
       Lint.validate_underscore_read_preference(opts[:read])
       Lint.validate_read_concern_option(opts[:read_concern])
       opts.each.each_with_object(Options::Redacted.new) do |(k, v), _options|
@@ -1496,6 +1545,9 @@ module Mongo
             _options[key] = compressors unless compressors.empty?
           elsif key == :srv_max_hosts
             if v && (!v.is_a?(Integer) || v < 0)
+              # A value for srv_max_hosts that is not a non-negative integer
+              # can only come from the Ruby options: the URI converter drops
+              # such values. It is therefore safe to report it.
               log_warn("#{v} is not a valid integer for srv_max_hosts")
             else
               _options[key] = v
@@ -1541,12 +1593,12 @@ module Mongo
       connect = options[:connect]&.to_sym
 
       if connect && !%i[direct replica_set sharded load_balanced].include?(connect)
-        raise ArgumentError, "Invalid :connect option value: #{connect}"
+        raise ArgumentError, 'Invalid :connect option value'
       end
 
       if options[:direct_connection]
         if connect && connect != :direct
-          raise ArgumentError, "Conflicting client options: direct_connection=true and connect=#{connect}"
+          raise ArgumentError, 'Conflicting client options: direct_connection=true and a connect option other than direct'
         end
         # When a new client is created, we get the list of seed addresses
         if addresses && addresses.length > 1
@@ -1572,7 +1624,7 @@ module Mongo
         end
 
         if connect && connect != :load_balanced
-          raise ArgumentError, "connect=#{connect} cannot be used with load_balanced=true"
+          raise ArgumentError, 'A connect option other than load_balanced cannot be used with load_balanced=true'
         end
 
         raise ArgumentError, 'load_balanced=true cannot be used with replica_set option' if options[:replica_set]
@@ -1587,7 +1639,7 @@ module Mongo
       end
 
       if options[:direct_connection] == false && connect && connect == :direct
-        raise ArgumentError, "Conflicting client options: direct_connection=false and connect=#{connect}"
+        raise ArgumentError, 'Conflicting client options: direct_connection=false and connect=direct'
       end
 
       %i[connect_timeout socket_timeout].each do |key|
@@ -1636,6 +1688,11 @@ module Mongo
         end
       end
 
+      if options[:srv_allowed_hosts_suffix] && options[:srv_host_validator]
+        raise ArgumentError,
+              ':srv_allowed_hosts_suffix and :srv_host_validator are mutually exclusive'
+      end
+
       if options[:srv_max_hosts] && options[:srv_max_hosts] > 0
         raise ArgumentError, ':srv_max_hosts > 0 cannot be used with :replica_set option' if options[:replica_set]
 
@@ -1644,10 +1701,13 @@ module Mongo
 
       return if is_srv.nil? || is_srv
       raise ArgumentError, ':srv_max_hosts cannot be used on non-SRV URI' if options[:srv_max_hosts]
+      raise ArgumentError, ':srv_service_name cannot be used on non-SRV URI' if options[:srv_service_name]
+      if options[:srv_allowed_hosts_suffix]
+        raise ArgumentError, ':srv_allowed_hosts_suffix cannot be used on non-SRV URI'
+      end
+      return unless options[:srv_host_validator]
 
-      return unless options[:srv_service_name]
-
-      raise ArgumentError, ':srv_service_name cannot be used on non-SRV URI'
+      raise ArgumentError, ':srv_host_validator cannot be used on non-SRV URI'
     end
 
     # Validates all authentication-related options after they are set on the client
@@ -1681,6 +1741,18 @@ module Mongo
         raise Mongo::Auth::InvalidConfiguration, "Password is required for auth mechanism #{auth_mech}"
       end
 
+      if auth_mech == :plain
+        if user.include?("\0")
+          raise Mongo::Auth::InvalidConfiguration,
+                'PLAIN authentication username cannot contain NUL characters'
+        end
+
+        if password.include?("\0")
+          raise Mongo::Auth::InvalidConfiguration,
+                'PLAIN authentication password cannot contain NUL characters'
+        end
+      end
+
       if password && auth_mech == :mongodb_x509
         raise Mongo::Auth::InvalidConfiguration, 'Password is not supported for :mongodb_x509 auth mechanism'
       end
@@ -1693,7 +1765,7 @@ module Mongo
       if %i[aws gssapi mongodb_x509].include?(auth_mech)
         unless [ '$external', nil ].include?(auth_source)
           raise Mongo::Auth::InvalidConfiguration,
-                "#{auth_source} is an invalid auth source for #{auth_mech}; valid options are $external and nil"
+                "Invalid auth source for #{auth_mech}; valid options are $external and nil"
         end
       elsif auth_source == ''
         # Auth source is the database name, and thus cannot be the empty string.
@@ -1712,7 +1784,7 @@ module Mongo
 
           true
         else
-          log_warn("Unsupported compressor '#{compressor}' in list '#{compressors}'. " +
+          log_warn('Unsupported compressor in the compressors list. ' +
                        'This compressor will not be used.')
           false
         end
@@ -1769,6 +1841,9 @@ module Mongo
         # for custom classes implementing key access ([]).
         # Instead reject common cases of strings and symbols.
         if read.is_a?(String) || read.is_a?(Symbol)
+          # Only a Ruby option can be a bare string or symbol here: URI
+          # parsing always produces a Hash for the read preference. It is
+          # therefore safe to include the value in the message.
           raise Error::InvalidReadOption.new(read,
                                              "the read preference must be specified as a hash: { mode: #{read.inspect} }")
         end
@@ -1776,7 +1851,7 @@ module Mongo
         if (mode = read[:mode])
           mode = mode.to_sym
           unless Mongo::ServerSelector::PREFERENCES.include?(mode)
-            raise Error::InvalidReadOption.new(read, "mode #{mode} is not one of recognized modes")
+            raise Error::InvalidReadOption.new(read, 'the mode is not one of the recognized modes')
           end
         end
       end

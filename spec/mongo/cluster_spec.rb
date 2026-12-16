@@ -40,6 +40,30 @@ describe Mongo::Cluster do
   let(:cluster) { cluster_without_io }
 
   describe 'initialize' do
+    context 'when configured with a structured SRV address' do
+      let(:srv_address) do
+        Mongo::Address.from_host_port('node.socket.example.com', 27_017)
+      end
+
+      let(:srv_cluster) do
+        register_cluster(
+          described_class.new([ srv_address ], monitoring, monitoring_io: false)
+        )
+      end
+
+      it 'preserves the host and port and exposes string seeds' do
+        expect(srv_cluster.addresses.map { |address| [ address.host, address.port ] })
+          .to eq([ [ 'node.socket.example.com', 27_017 ] ])
+        expect(srv_cluster.seeds).to eq([ 'node.socket.example.com:27017' ])
+      end
+
+      it 'does not add the same address when SDAM reports its string form' do
+        srv_cluster.add(srv_address.to_s)
+
+        expect(srv_cluster.addresses.length).to eq(1)
+      end
+    end
+
     context 'when there are duplicate addresses' do
       let(:addresses) do
         SpecConfig.instance.addresses + SpecConfig.instance.addresses
@@ -343,6 +367,20 @@ describe Mongo::Cluster do
   end
 
   describe '#add' do
+    context 'when given a structured SRV address' do
+      [ '/tmp/mongodb.sock/db.example.com', 'evil:123.example.com' ].each do |host|
+        it "preserves #{host.inspect} as the hostname" do
+          srv_address = Mongo::Address.from_host_port(host, 27_017)
+          cluster.add(srv_address)
+          cluster.add("#{host}:27017")
+
+          matching_addresses = cluster.addresses.select { |candidate| candidate.host == host }
+          expect(matching_addresses.length).to eq(1)
+          expect(matching_addresses.first.port).to eq(27_017)
+        end
+      end
+    end
+
     context 'topology is Sharded' do
       require_topology :sharded
 

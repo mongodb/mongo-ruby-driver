@@ -3,6 +3,7 @@
 require 'time'
 
 require_relative 'bson'
+require_relative 'configuration'
 require_relative 'multi_doc'
 require_relative 'parallel'
 require_relative 'single_doc'
@@ -51,28 +52,77 @@ module Mongo
         new.run
       end
 
+      # Builds a single metric entry in the format expected by the Signal
+      # Processing Service. The metadata drives how the change point detector
+      # reports a shift: improvement_direction says which way is better.
+      def self.metric(name, value, direction:, unit:)
+        {
+          'name' => name,
+          'value' => value,
+          'metadata' => {
+            'improvement_direction' => direction,
+            'measurement_unit' => unit
+          }
+        }
+      end
+
       def run
+        Configuration.check_jit!
+        configuration.install!
+        announce_configuration
+
         perf_data = []
         benches = Hash.new { |h, k| h[k] = [] }
 
         started_at = Time.now.utc
 
-        ALL.each do |klass|
+        tasks.each do |klass|
           result = run_benchmark(klass)
           perf_data << compile_perf_data(result)
           append_to_benchmarks(klass, result, benches)
         end
 
-        # The composites are derived from every micro-benchmark, so they are
-        # timestamped with the span of the whole suite rather than of a single
-        # benchmark.
-        perf_data += compile_benchmarks(benches, started_at, Time.now.utc)
+        # The composites average a fixed list of micro-benchmarks, so they are
+        # only meaningful when every micro-benchmark ran. They are timestamped
+        # with the span of the whole suite rather than of a single benchmark.
+        perf_data += compile_benchmarks(benches, started_at, Time.now.utc) if tasks == ALL
 
         save_perf_data(perf_data)
         summarize_perf_data(perf_data)
       end
 
+      # The micro-benchmarks to run.
+      #
+      # By default this is every micro-benchmark, but DRIVER_BENCH_TASKS
+      # narrows it to those whose names contain one of a comma-separated list
+      # of substrings (case-insensitive).
+      #
+      # @return [ Array<Class> ] the micro-benchmark classes to run.
+      def tasks
+        @tasks ||= begin
+          patterns = ENV['DRIVER_BENCH_TASKS'].to_s.split(',').map { |p| p.strip.downcase }.reject(&:empty?)
+          selected = ALL.select do |klass|
+            patterns.empty? || patterns.any? { |pattern| klass.bench_name.downcase.include?(pattern) }
+          end
+          raise 'no micro-benchmarks match DRIVER_BENCH_TASKS' if selected.empty?
+
+          (selected == ALL) ? ALL : selected.freeze
+        end
+      end
+
       private
+
+      def configuration
+        @configuration ||= Configuration.current
+      end
+
+      def announce_configuration
+        puts format('===== DriverBench: %s =====', configuration.name)
+        puts configuration.description
+        puts RUBY_DESCRIPTION
+        puts format('%d of %d micro-benchmarks', tasks.length, ALL.length) unless tasks == ALL
+        puts
+      end
 
       def run_benchmark(klass)
         print klass.bench_name, ': '
@@ -90,17 +140,22 @@ module Mongo
           metric("time-#{percentile}%", result[:percentiles][percentile],
                  direction: 'down', unit: 'seconds')
         end
+        per_op_data = result[:per_op].map do |name, value|
+          unit = (name == 'allocs_per_op') ? 'objects' : 'microseconds'
+          metric(name, value, direction: 'down', unit: unit)
+        end
 
         {
           'info' => {
-            'test_name' => result[:name],
+            'test_name' => configuration.perf_test_name(result[:name]),
             'args' => {},
           },
           'created_at' => iso8601(result[:started_at]),
           'completed_at' => iso8601(result[:completed_at]),
           'metrics' => [
             score_metric(result[:score]),
-            *percentile_data
+            *percentile_data,
+            *per_op_data
           ]
         }
       end
@@ -112,18 +167,8 @@ module Mongo
         metric(SCORE_METRIC, score, direction: 'up', unit: 'megabytes_per_second')
       end
 
-      # Builds a single metric entry in the format expected by the Signal
-      # Processing Service. The metadata drives how the change point detector
-      # reports a shift: improvement_direction says which way is better.
       def metric(name, value, direction:, unit:)
-        {
-          'name' => name,
-          'value' => value,
-          'metadata' => {
-            'improvement_direction' => direction,
-            'measurement_unit' => unit
-          }
-        }
+        self.class.metric(name, value, direction: direction, unit: unit)
       end
 
       def iso8601(time)
@@ -146,7 +191,7 @@ module Mongo
         benches.map do |bench, score|
           {
             'info' => {
-              'test_name' => bench,
+              'test_name' => configuration.perf_test_name(bench),
               'args' => {}
             },
             'created_at' => iso8601(started_at),
@@ -157,7 +202,7 @@ module Mongo
       end
 
       def summarize_perf_data(data)
-        puts '===== Performance Results ====='
+        puts format('===== Performance Results (%s) =====', configuration.name)
         data.each do |item|
           puts format('%s : %4.4g', item['info']['test_name'], item['metrics'][0]['value'])
           next unless item['metrics'].length > 1
