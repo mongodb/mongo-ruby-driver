@@ -204,6 +204,10 @@ axes:
       - id: debian11
         display_name: "Debian 11"
         run_on: debian11-small
+      # RUBY-3290 / DRIVERS-2666: dedicated performance testing distro.
+      - id: rhel90-perf
+        display_name: "RHEL 9.0 (perf)"
+        run_on: rhel90-dbx-perf-large
 
   - id: "compressor"
     display_name: Compressor

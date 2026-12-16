@@ -58,12 +58,14 @@ recreated if the project is reconfigured.
 
 ## Performance benchmarks (RUBY-3290)
 
-The `DriverBench` build variant runs the spec performance benchmarks
-(`rake driver_bench`, see `profile/driver_bench`) on every `master` commit.
+The `DriverBench` and `DriverBenchOTel` build variants run the spec performance
+benchmarks (`rake driver_bench` and `rake driver_bench:compare`, see
+`profile/driver_bench`) on the dedicated `rhel90-dbx-perf-large` Evergreen
+distro (`os: rhel90-perf`).
 
 ### Pinned server version
 
-The variant uses the `8.0-perf` value of the `mongodb-version` axis, which
+Both variants use the `8.0-perf` value of the `mongodb-version` axis, which
 sets `MONGODB_VERSION=v8.0-perf`. That is an alias defined by
 drivers-evergreen-tools (`PERF_VERSIONS` in `.evergreen/mongodl.py`) and it
 resolves to exactly **8.0.1**, not to "whatever 8.0.x is current".

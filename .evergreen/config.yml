@@ -23,6 +23,17 @@ timeout:
       script: |
         true
 
+parameters:
+  - key: driver_bench_reps
+    value: "8"
+    description: "Repetitions of the DriverBench OTel comparison set"
+  - key: driver_bench_max_iterations
+    value: "20"
+    description: "Maximum iterations per DriverBench OTel micro-benchmark run"
+  - key: driver_bench_min_time
+    value: "20"
+    description: "Minimum runtime in seconds per DriverBench OTel micro-benchmark run"
+
 functions:
   assume-test-secrets-ec2-role:
     - command: ec2.assume_role
@@ -375,21 +386,51 @@ functions:
             RUBY_YJIT_ENABLE=1 \
             PERFORMANCE_RESULTS_FILE="$PROJECT_DIRECTORY/perf-comparison.json" \
             .evergreen/run-tests.sh
-    # Sent to the performance store so that the overhead metrics are watched
-    # for regressions, and kept as an artifact for comparison by hand.
-    - command: perf.send
-      params:
-        file: "${PROJECT_DIRECTORY}/perf-comparison.json"
+    # Keep a copy of the raw results attached to the task, and submit them to
+    # the Signal Processing Service so the overhead metrics are watched for
+    # regressions.
     - command: s3.put
       params:
         aws_key: ${aws_key}
         aws_secret: ${aws_secret}
         local_file: ./src/perf-comparison.json
+        optional: true
         display_name: perf-comparison.json
         remote_file: ${UPLOAD_BUCKET}/${version_id}/${build_id}/artifacts/${build_variant}/perf-comparison.json
         content_type: application/json
         permissions: public-read
         bucket: mciuploads
+    - command: subprocess.exec
+      type: test
+      params:
+        working_dir: "src"
+        binary: bash
+        include_expansions_in_env:
+          - requester
+          - revision_order_id
+        args:
+          - ".evergreen/perf-submission-setup.sh"
+    - command: expansions.update
+      params:
+        file: src/perf-expansion.yml
+    - command: subprocess.exec
+      type: test
+      params:
+        working_dir: "src"
+        binary: bash
+        include_expansions_in_env:
+          - project_id
+          - version_id
+          - build_variant
+          - parsed_order_id
+          - task_name
+          - task_id
+          - execution
+          - is_mainline
+        env:
+          PERFORMANCE_RESULTS_FILE: "perf-comparison.json"
+        args:
+          - ".evergreen/perf-submission.sh"
 
   "run tests with orchestration and drivers tools":
     - command: subprocess.exec
@@ -1022,6 +1063,10 @@ axes:
       - id: debian11
         display_name: "Debian 11"
         run_on: debian11-small
+      # RUBY-3290 / DRIVERS-2666: dedicated performance testing distro.
+      - id: rhel90-perf
+        display_name: "RHEL 9.0 (perf)"
+        run_on: rhel90-dbx-perf-large
 
   - id: "compressor"
     display_name: Compressor
@@ -1233,7 +1278,7 @@ buildvariants:
       ruby: "ruby-4.0"
       mongodb-version: "8.0-perf"
       topology: standalone
-      os: ubuntu2204
+      os: rhel90-perf
     display_name: DriverBench
     tasks:
       - name: "driver-bench"
@@ -1243,9 +1288,9 @@ buildvariants:
   - matrix_name: DriverBenchOTel
     matrix_spec:
       ruby: "ruby-4.0"
-      mongodb-version: "8.0"
+      mongodb-version: "8.0-perf"
       topology: standalone
-      os: ubuntu2204
+      os: rhel90-perf
     display_name: DriverBench OTel
     tasks:
       - name: "driver-bench-otel"

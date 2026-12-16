@@ -31,6 +31,7 @@ show_local_instructions
 set_home
 set_env_vars
 set_env_python
+isolate_from_host_ruby
 
 # Install rbenv and download the requested ruby version
 rm -rf ~/.rbenv

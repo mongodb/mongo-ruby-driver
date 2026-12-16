@@ -19,6 +19,7 @@ MRSS_ROOT=`dirname "$0"`/../spec/shared
 . `dirname "$0"`/functions.sh
 
 arch=`host_distro`
+isolate_from_host_ruby
 
 # Install rbenv and download the requested ruby version
 rm -rf ~/.rbenv
