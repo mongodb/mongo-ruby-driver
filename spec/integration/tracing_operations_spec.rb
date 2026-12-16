@@ -134,7 +134,7 @@ describe 'OpenTelemetry operation spans for uncovered helpers' do
     let(:drop_db_name) { "#{db_name}_tracing_drop" }
 
     after do
-      authorized_client.use(drop_db_name).database.drop
+      root_authorized_client.use(drop_db_name).database.drop
     end
 
     it 'reports dropDatabase as db.operation.name without db.collection.name' do
