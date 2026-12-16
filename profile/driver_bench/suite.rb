@@ -55,14 +55,15 @@ module Mongo
       # Builds a single metric entry in the format expected by the Signal
       # Processing Service. The metadata drives how the change point detector
       # reports a shift: improvement_direction says which way is better.
-      def self.metric(name, value, direction:, unit:)
+      # Dimensionless counts (such as object allocations) omit measurement_unit.
+      def self.metric(name, value, direction:, unit: nil)
+        metadata = { 'improvement_direction' => direction }
+        metadata['measurement_unit'] = unit if unit
+
         {
           'name' => name,
           'value' => value,
-          'metadata' => {
-            'improvement_direction' => direction,
-            'measurement_unit' => unit
-          }
+          'metadata' => metadata
         }
       end
 
@@ -141,7 +142,7 @@ module Mongo
                  direction: 'down', unit: 'seconds')
         end
         per_op_data = result[:per_op].map do |name, value|
-          unit = (name == 'allocs_per_op') ? 'objects' : 'microseconds'
+          unit = (name == 'allocs_per_op') ? nil : 'microseconds'
           metric(name, value, direction: 'down', unit: unit)
         end
 
@@ -167,7 +168,7 @@ module Mongo
         metric(SCORE_METRIC, score, direction: 'up', unit: 'megabytes_per_second')
       end
 
-      def metric(name, value, direction:, unit:)
+      def metric(name, value, direction:, unit: nil)
         self.class.metric(name, value, direction: direction, unit: unit)
       end
 

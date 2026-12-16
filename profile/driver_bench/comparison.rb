@@ -55,7 +55,7 @@ module Mongo
         'cpu_us_per_op' => %w[ down microseconds ],
         'cpu_ex_gc_us_per_op' => %w[ down microseconds ],
         'gc_us_per_op' => %w[ down microseconds ],
-        'allocs_per_op' => %w[ down objects ],
+        'allocs_per_op' => [ 'down', nil ],
         'time-90%' => %w[ down seconds ],
         'time-99%' => %w[ down seconds ],
         'score_min' => %w[ up megabytes_per_second ],
@@ -66,7 +66,7 @@ module Mongo
         'cpu_ex_gc_overhead_pct' => %w[ down percent ],
         'cpu_ex_gc_us_added_per_op' => %w[ down microseconds ],
         'gc_us_added_per_op' => %w[ down microseconds ],
-        'allocs_added_per_op' => %w[ down objects ]
+        'allocs_added_per_op' => [ 'down', nil ]
       }.freeze
 
       CARRIED_METRICS = [
