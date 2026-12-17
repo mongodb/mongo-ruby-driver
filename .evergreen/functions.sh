@@ -17,6 +17,16 @@ set_home() {
   fi
 }
 
+# Some Evergreen images (such as rhel90-dbx-perf-large and amazon2023) ship a
+# preinstalled Ruby under /opt/rubies in PATH. Strip it and clear Ruby/gem
+# environment variables so the toolchain Ruby installed into ~/.rbenv does not
+# pick up a mismatched standard library.
+isolate_from_host_ruby() {
+  unset RUBYLIB RUBYOPT GEM_HOME GEM_PATH
+  PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '^/opt/rubies/' | paste -sd: -)
+  export PATH
+}
+
 uri_escape() {
   echo "$1" |ruby -rcgi -e 'puts CGI.escape(STDIN.read.strip).gsub("+", "%20")'
 }

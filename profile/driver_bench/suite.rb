@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'time'
+
 require_relative 'bson'
 require_relative 'configuration'
 require_relative 'multi_doc'
@@ -42,8 +44,27 @@ module Mongo
     class Suite
       PERCENTILES = [ 10, 25, 50, 75, 90, 95, 98, 99 ].freeze
 
+      # The name of the primary metric reported for every benchmark and
+      # composite. Matches the name used by the other drivers.
+      SCORE_METRIC = 'megabytes_per_second'
+
       def self.run!
         new.run
+      end
+
+      # Builds a single metric entry in the format expected by the Signal
+      # Processing Service. The metadata drives how the change point detector
+      # reports a shift: improvement_direction says which way is better.
+      # Dimensionless counts (such as object allocations) omit measurement_unit.
+      def self.metric(name, value, direction:, unit: nil)
+        metadata = { 'improvement_direction' => direction }
+        metadata['measurement_unit'] = unit if unit
+
+        {
+          'name' => name,
+          'value' => value,
+          'metadata' => metadata
+        }
       end
 
       def run
@@ -54,6 +75,8 @@ module Mongo
         perf_data = []
         benches = Hash.new { |h, k| h[k] = [] }
 
+        started_at = Time.now.utc
+
         tasks.each do |klass|
           result = run_benchmark(klass)
           perf_data << compile_perf_data(result)
@@ -61,8 +84,9 @@ module Mongo
         end
 
         # The composites average a fixed list of micro-benchmarks, so they are
-        # only meaningful when every micro-benchmark ran.
-        perf_data += compile_benchmarks(benches) if tasks == ALL
+        # only meaningful when every micro-benchmark ran. They are timestamped
+        # with the span of the whole suite rather than of a single benchmark.
+        perf_data += compile_benchmarks(benches, started_at, Time.now.utc) if tasks == ALL
 
         save_perf_data(perf_data)
         summarize_perf_data(perf_data)
@@ -112,23 +136,44 @@ module Mongo
 
       def compile_perf_data(result)
         percentile_data = PERCENTILES.map do |percentile|
-          { 'name' => "time-#{percentile}%",
-            'value' => result[:percentiles][percentile] }
+          # Percentiles are wall-clock iteration times, so a smaller number is
+          # an improvement -- the opposite of the throughput score.
+          metric("time-#{percentile}%", result[:percentiles][percentile],
+                 direction: 'down', unit: 'seconds')
         end
-        per_op_data = result[:per_op].map { |name, value| { 'name' => name, 'value' => value } }
+        per_op_data = result[:per_op].map do |name, value|
+          unit = (name == 'allocs_per_op') ? nil : 'microseconds'
+          metric(name, value, direction: 'down', unit: unit)
+        end
 
         {
           'info' => {
             'test_name' => configuration.perf_test_name(result[:name]),
             'args' => {},
           },
+          'created_at' => iso8601(result[:started_at]),
+          'completed_at' => iso8601(result[:completed_at]),
           'metrics' => [
-            { 'name' => 'score',
-              'value' => result[:score] },
+            score_metric(result[:score]),
             *percentile_data,
             *per_op_data
           ]
         }
+      end
+
+      # The primary metric for every benchmark, named to match the other
+      # drivers (see the Node and Go implementations) so that the numbers are
+      # comparable across the performance analytics backend.
+      def score_metric(score)
+        metric(SCORE_METRIC, score, direction: 'up', unit: 'megabytes_per_second')
+      end
+
+      def metric(name, value, direction:, unit: nil)
+        self.class.metric(name, value, direction: direction, unit: unit)
+      end
+
+      def iso8601(time)
+        (time || Time.now.utc).utc.iso8601
       end
 
       def append_to_benchmarks(klass, result, benches)
@@ -137,7 +182,7 @@ module Mongo
         end
       end
 
-      def compile_benchmarks(benches)
+      def compile_benchmarks(benches, started_at, completed_at)
         benches.each_key do |key|
           benches[key] = benches[key].sum / benches[key].length
         end
@@ -150,10 +195,9 @@ module Mongo
               'test_name' => configuration.perf_test_name(bench),
               'args' => {}
             },
-            'metrics' => [
-              { 'name' => 'score',
-                'value' => score }
-            ]
+            'created_at' => iso8601(started_at),
+            'completed_at' => iso8601(completed_at),
+            'metrics' => [ score_metric(score) ]
           }
         end
       end
@@ -165,7 +209,7 @@ module Mongo
           next unless item['metrics'].length > 1
 
           item['metrics'].each do |metric|
-            next if metric['name'] == 'score'
+            next if metric['name'] == SCORE_METRIC
 
             puts format('  %s : %4.4g', metric['name'], metric['value'])
           end

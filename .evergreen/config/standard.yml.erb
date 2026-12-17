@@ -32,6 +32,11 @@
 
   stable_and_rapid = [ latest_stable_mdb_raw, "rapid" ]
 
+  # The patch-pinned MongoDB version and dedicated Evergreen distro used by
+  # the performance benchmarks (DRIVERS-2666 / RUBY-3290).
+  perf_mdb = "8.0-perf".inspect # so it gets quoted as a string
+  perf_os = "rhel90-perf"
+
   recent_mdb = %w( 9.0 8.2 8.0 7.0 )
 %>
 
@@ -54,9 +59,9 @@ buildvariants:
   - matrix_name: DriverBench
     matrix_spec:
       ruby: <%= latest_ruby %>
-      mongodb-version: <%= latest_stable_mdb %>
+      mongodb-version: <%= perf_mdb %>
       topology: standalone
-      os: ubuntu2204
+      os: <%= perf_os %>
     display_name: DriverBench
     tasks:
       - name: "driver-bench"
@@ -66,9 +71,9 @@ buildvariants:
   - matrix_name: DriverBenchOTel
     matrix_spec:
       ruby: <%= latest_ruby %>
-      mongodb-version: <%= latest_stable_mdb %>
+      mongodb-version: <%= perf_mdb %>
       topology: standalone
-      os: ubuntu2204
+      os: <%= perf_os %>
     display_name: DriverBench OTel
     tasks:
       - name: "driver-bench-otel"

@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 require 'json'
+require 'time'
 require 'tmpdir'
 
 require_relative 'configuration'
+require_relative 'suite'
 
 module Mongo
   module DriverBench
@@ -44,11 +46,38 @@ module Mongo
       DEFAULT_TASKS = 'small doc insertone,find one by id'
       DEFAULT_RESULTS_FILE = 'perf-comparison.json'
 
-      # Metrics carried from every child run into the comparison. Each is
-      # reduced to its median across repetitions.
-      CARRIED_METRICS = %w[
-        score wall_us_per_op cpu_us_per_op cpu_ex_gc_us_per_op gc_us_per_op allocs_per_op
-        time-90% time-99%
+      # Metrics carried from every child run into the comparison, with their
+      # SPS direction and measurement unit. Each is reduced to its median
+      # across repetitions.
+      METRIC_SPECS = {
+        Suite::SCORE_METRIC => %w[ up megabytes_per_second ],
+        'wall_us_per_op' => %w[ down microseconds ],
+        'cpu_us_per_op' => %w[ down microseconds ],
+        'cpu_ex_gc_us_per_op' => %w[ down microseconds ],
+        'gc_us_per_op' => %w[ down microseconds ],
+        'allocs_per_op' => [ 'down', nil ],
+        'time-90%' => %w[ down seconds ],
+        'time-99%' => %w[ down seconds ],
+        'score_min' => %w[ up megabytes_per_second ],
+        'score_max' => %w[ up megabytes_per_second ],
+        'overhead_pct' => %w[ down percent ],
+        'cpu_overhead_pct' => %w[ down percent ],
+        'cpu_us_added_per_op' => %w[ down microseconds ],
+        'cpu_ex_gc_overhead_pct' => %w[ down percent ],
+        'cpu_ex_gc_us_added_per_op' => %w[ down microseconds ],
+        'gc_us_added_per_op' => %w[ down microseconds ],
+        'allocs_added_per_op' => [ 'down', nil ]
+      }.freeze
+
+      CARRIED_METRICS = [
+        Suite::SCORE_METRIC,
+        'wall_us_per_op',
+        'cpu_us_per_op',
+        'cpu_ex_gc_us_per_op',
+        'gc_us_per_op',
+        'allocs_per_op',
+        'time-90%',
+        'time-99%'
       ].freeze
 
       TABLE_FORMAT = '%-22<task>s %-12<config>s %9<loss>s %15<spread>s %11<cpu>s %9<cpu_pct>s %9<gc>s %9<allocs>s'
@@ -75,13 +104,15 @@ module Mongo
         # of many long runs rather than inside it.
         Configuration.check_jit!
 
+        started_at = Time.now.utc
         Dir.mktmpdir('driver-bench') do |dir|
           1.upto(@reps) do |rep|
             @configurations.rotate(rep - 1).each { |configuration| measure(configuration, rep, dir) }
           end
         end
+        completed_at = Time.now.utc
 
-        save_perf_data(compile_perf_data)
+        save_perf_data(compile_perf_data(started_at, completed_at))
         summarize
       end
 
@@ -138,7 +169,7 @@ module Mongo
       end
 
       def spread(task, configuration)
-        values = @samples[[ task, configuration.name ]]['score']
+        values = @samples[[ task, configuration.name ]][Suite::SCORE_METRIC]
         return nil if values.empty?
 
         values.minmax
@@ -149,8 +180,8 @@ module Mongo
       # @return [ Float | nil ] the percentage of throughput given up,
       #   relative to the baseline.
       def loss_for(task, configuration)
-        reference = median(task, baseline, 'score')
-        score = median(task, configuration, 'score')
+        reference = median(task, baseline, Suite::SCORE_METRIC)
+        score = median(task, configuration, Suite::SCORE_METRIC)
         return nil if reference.nil? || score.nil? || reference.zero?
 
         (reference - score) / reference * 100.0
@@ -178,16 +209,21 @@ module Mongo
         @tasks ||= @samples.keys.map(&:first).uniq
       end
 
-      def compile_perf_data
+      def compile_perf_data(started_at, completed_at)
+        created = started_at.utc.iso8601
+        completed = completed_at.utc.iso8601
+
         tasks.flat_map do |task|
           @configurations.filter_map do |configuration|
-            next if median(task, configuration, 'score').nil?
+            next if median(task, configuration, Suite::SCORE_METRIC).nil?
 
             {
               'info' => {
                 'test_name' => configuration.perf_test_name(task),
                 'args' => {}
               },
+              'created_at' => created,
+              'completed_at' => completed,
               'metrics' => metrics_for(task, configuration)
             }
           end
@@ -196,11 +232,10 @@ module Mongo
 
       def metrics_for(task, configuration)
         metrics = CARRIED_METRICS.filter_map do |name|
-          value = median(task, configuration, name)
-          { 'name' => name, 'value' => value } unless value.nil?
+          build_metric(name, median(task, configuration, name))
         end
         min, max = spread(task, configuration)
-        metrics << { 'name' => 'score_min', 'value' => min } << { 'name' => 'score_max', 'value' => max }
+        metrics << build_metric('score_min', min) << build_metric('score_max', max)
         return metrics if configuration.baseline?
 
         # The overheads are recorded as metrics of their own, rather than
@@ -216,9 +251,17 @@ module Mongo
           'gc_us_added_per_op' => added(task, configuration, 'gc_us_per_op'),
           'allocs_added_per_op' => added(task, configuration, 'allocs_per_op')
         }.each do |name, value|
-          metrics << { 'name' => name, 'value' => value } unless value.nil?
+          entry = build_metric(name, value)
+          metrics << entry if entry
         end
         metrics
+      end
+
+      def build_metric(name, value)
+        return nil if value.nil?
+
+        direction, unit = METRIC_SPECS.fetch(name)
+        Suite.metric(name, value, direction: direction, unit: unit)
       end
 
       def save_perf_data(data, file_name: @env['PERFORMANCE_RESULTS_FILE'] || DEFAULT_RESULTS_FILE)
