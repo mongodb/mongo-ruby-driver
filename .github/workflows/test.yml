@@ -10,6 +10,7 @@ jobs:
     env:
       CI: true
       TESTOPTS: "-v"
+      RUBY_YJIT_ENABLE: "1"
     runs-on: ubuntu-22.04
     continue-on-error: true
     strategy:

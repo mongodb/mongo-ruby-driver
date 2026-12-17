@@ -27,6 +27,15 @@ isolate_from_host_ruby() {
   export PATH
 }
 
+# RUBYOPT also enables YJIT on Ruby 3.1, which predates RUBY_YJIT_ENABLE.
+# Leave Ruby 2.7, JRuby, and builds without YJIT support alone.
+enable_yjit_if_supported() {
+  if ruby -e 'exit defined?(RubyVM::YJIT) != nil'; then
+    export RUBYOPT="${RUBYOPT:+$RUBYOPT }--yjit"
+  fi
+  ruby -v
+}
+
 uri_escape() {
   echo "$1" |ruby -rcgi -e 'puts CGI.escape(STDIN.read.strip).gsub("+", "%20")'
 }
