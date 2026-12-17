@@ -305,7 +305,10 @@ functions:
         include_expansions_in_env: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN]
         script: |
           ${PREPARE_SHELL}
-          TEST_CMD="bundle exec rake driver_bench" PERFORMANCE_RESULTS_FILE="$PROJECT_DIRECTORY/perf.json" .evergreen/run-tests.sh
+          TEST_CMD="bundle exec rake driver_bench" \
+            RUBY_YJIT_ENABLE=1 \
+            PERFORMANCE_RESULTS_FILE="$PROJECT_DIRECTORY/perf.json" \
+            .evergreen/run-tests.sh
     # Keep a copy of the raw results attached to the task, so that a run can be
     # inspected without going through the analytics backend.
     - command: s3.put
