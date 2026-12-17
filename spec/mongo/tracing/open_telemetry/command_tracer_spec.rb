@@ -611,6 +611,38 @@ describe Mongo::Tracing::OpenTelemetry::CommandTracer do
         expect(subject).to be_nil
       end
     end
+
+    context 'with admin database command with string value' do
+      let(:document) { { 'renameCollection' => 'test_db.users', 'to' => 'test_db.users2', '$db' => 'admin' } }
+
+      it 'returns nil' do
+        expect(subject).to be_nil
+      end
+    end
+
+    context 'with user management command with string value' do
+      let(:document) { { 'dropUser' => 'alice', '$db' => 'test_db' } }
+
+      it 'returns nil' do
+        expect(subject).to be_nil
+      end
+    end
+
+    context 'with getMore command on a $cmd namespace' do
+      let(:document) { { 'getMore' => 123, 'collection' => '$cmd.listCollections', '$db' => 'test_db' } }
+
+      it 'returns nil' do
+        expect(subject).to be_nil
+      end
+    end
+
+    context 'with explain command targeting a collection' do
+      let(:document) { { 'explain' => { 'find' => 'users', 'filter' => {} }, '$db' => 'test_db' } }
+
+      it 'returns the inner collection name' do
+        expect(subject).to eq('users')
+      end
+    end
   end
 
   describe '#command_name' do

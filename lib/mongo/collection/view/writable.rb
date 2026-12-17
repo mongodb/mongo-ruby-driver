@@ -87,14 +87,17 @@ module Mongo
               session: session,
               operation_timeouts: operation_timeouts(opts)
             )
-            write_with_retry(write_concern, context: context) do |connection, txn_num, context|
-              Operation::WriteCommand.new(
-                selector: cmd,
-                db_name: database.name,
-                write_concern: write_concern,
-                session: session,
-                txn_num: txn_num
-              ).execute_with_connection(connection, context: context)
+            operation = Operation::WriteCommand.new(
+              selector: cmd,
+              db_name: database.name,
+              write_concern: write_concern,
+              session: session
+            )
+            tracer.trace_operation(operation, context, op_name: 'findAndModify') do
+              write_with_retry(write_concern, context: context) do |connection, txn_num, context|
+                operation.txn_num = txn_num
+                operation.execute_with_connection(connection, context: context)
+              end
             end
           end.first&.fetch('value', nil)
         end
@@ -209,7 +212,7 @@ module Mongo
               write_concern: write_concern,
               session: session
             )
-            value = tracer.trace_operation(operation, context, op_name: 'findOneAndUpdate') do
+            value = tracer.trace_operation(operation, context, op_name: 'findAndModify') do
               write_with_retry(write_concern, context: context) do |connection, txn_num, context|
                 operation.txn_num = txn_num
                 operation.execute_with_connection(connection, context: context)
@@ -275,7 +278,7 @@ module Mongo
               let: opts[:let],
               comment: opts[:comment]
             )
-            tracer.trace_operation(operation, context, op_name: 'deleteMany') do
+            tracer.trace_operation(operation, context) do
               nro_write_with_retry(write_concern, context: context) do |connection, _txn_num, context|
                 operation.execute_with_connection(connection, context: context)
               end
@@ -330,18 +333,21 @@ module Mongo
               session: session,
               operation_timeouts: operation_timeouts(opts)
             )
-            write_with_retry(write_concern, context: context) do |connection, txn_num, context|
-              Operation::Delete.new(
-                deletes: [ delete_doc ],
-                db_name: collection.database.name,
-                coll_name: collection.name,
-                write_concern: write_concern,
-                bypass_document_validation: !!opts[:bypass_document_validation],
-                session: session,
-                txn_num: txn_num,
-                let: opts[:let],
-                comment: opts[:comment]
-              ).execute_with_connection(connection, context: context)
+            operation = Operation::Delete.new(
+              deletes: [ delete_doc ],
+              db_name: collection.database.name,
+              coll_name: collection.name,
+              write_concern: write_concern,
+              bypass_document_validation: !!opts[:bypass_document_validation],
+              session: session,
+              let: opts[:let],
+              comment: opts[:comment]
+            )
+            tracer.trace_operation(operation, context) do
+              write_with_retry(write_concern, context: context) do |connection, txn_num, context|
+                operation.txn_num = txn_num
+                operation.execute_with_connection(connection, context: context)
+              end
             end
           end
         end
@@ -407,18 +413,21 @@ module Mongo
               session: session,
               operation_timeouts: operation_timeouts(opts)
             )
-            write_with_retry(write_concern, context: context) do |connection, txn_num, context|
-              Operation::Update.new(
-                updates: [ update_doc ],
-                db_name: collection.database.name,
-                coll_name: collection.name,
-                write_concern: write_concern,
-                bypass_document_validation: !!opts[:bypass_document_validation],
-                session: session,
-                txn_num: txn_num,
-                let: opts[:let],
-                comment: opts[:comment]
-              ).execute_with_connection(connection, context: context)
+            operation = Operation::Update.new(
+              updates: [ update_doc ],
+              db_name: collection.database.name,
+              coll_name: collection.name,
+              write_concern: write_concern,
+              bypass_document_validation: !!opts[:bypass_document_validation],
+              session: session,
+              let: opts[:let],
+              comment: opts[:comment]
+            )
+            tracer.trace_operation(operation, context) do
+              write_with_retry(write_concern, context: context) do |connection, txn_num, context|
+                operation.txn_num = txn_num
+                operation.execute_with_connection(connection, context: context)
+              end
             end
           end
         end
@@ -481,17 +490,20 @@ module Mongo
               session: session,
               operation_timeouts: operation_timeouts(opts)
             )
-            nro_write_with_retry(write_concern, context: context) do |connection, _txn_num, context|
-              Operation::Update.new(
-                updates: [ update_doc ],
-                db_name: collection.database.name,
-                coll_name: collection.name,
-                write_concern: write_concern,
-                bypass_document_validation: !!opts[:bypass_document_validation],
-                session: session,
-                let: opts[:let],
-                comment: opts[:comment]
-              ).execute_with_connection(connection, context: context)
+            operation = Operation::Update.new(
+              updates: [ update_doc ],
+              db_name: collection.database.name,
+              coll_name: collection.name,
+              write_concern: write_concern,
+              bypass_document_validation: !!opts[:bypass_document_validation],
+              session: session,
+              let: opts[:let],
+              comment: opts[:comment]
+            )
+            tracer.trace_operation(operation, context) do
+              nro_write_with_retry(write_concern, context: context) do |connection, _txn_num, context|
+                operation.execute_with_connection(connection, context: context)
+              end
             end
           end
         end

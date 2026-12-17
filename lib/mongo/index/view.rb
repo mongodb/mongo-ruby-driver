@@ -375,8 +375,7 @@ module Mongo
             operation_timeouts: operation_timeouts(opts)
           )
           op = Operation::DropIndex.new(spec)
-          op_name = (name == Index::ALL) ? 'dropIndexes' : 'dropIndex'
-          tracer.trace_operation(op, context, op_name: op_name) do
+          tracer.trace_operation(op, context, op_name: 'dropIndexes') do
             retry_enabled = collection.client.options[:retry_writes] != false
             with_overload_retry(context: context, retry_enabled: retry_enabled) do
               server = next_primary(nil, session)

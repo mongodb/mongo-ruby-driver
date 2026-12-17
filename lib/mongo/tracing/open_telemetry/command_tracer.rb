@@ -282,17 +282,7 @@ module Mongo
         #
         # @return [ String | nil ] the collection name, or nil if not applicable.
         def collection_name(name, doc)
-          case name
-          when 'getMore'
-            doc['collection'].to_s
-          when 'listCollections', 'listDatabases', 'commitTransaction', 'abortTransaction'
-            nil
-          else
-            # The first value, read without building an array of all of them.
-            value = doc.each_value { |v| break v } # rubocop:disable Lint/UnreachableLoop -- first value only
-            # Return nil if the value is not a string (e.g., for admin commands that have numeric values)
-            value.is_a?(String) ? value : nil
-          end
+          OpenTelemetry.extract_command_collection(name, database(doc), doc)
         end
 
         # Extracts the command name, the first key of the command document,
@@ -302,8 +292,7 @@ module Mongo
         #
         # @return [ String ] the command name.
         def command_name(doc)
-          doc.each_key { |key| return key.to_s } # rubocop:disable Lint/UnreachableLoop -- first key only
-          ''
+          OpenTelemetry.first_key(doc) || ''
         end
 
         # Extracts the database name from the command document.

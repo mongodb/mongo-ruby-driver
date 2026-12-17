@@ -193,7 +193,9 @@ module Mongo
         #
         # @return [ String | nil ] the collection name, or nil if not applicable.
         def collection_name(operation)
-          return operation.coll_name.to_s if operation.respond_to?(:coll_name) && operation.coll_name
+          if operation.respond_to?(:coll_name) && (coll = operation.coll_name)
+            return OpenTelemetry.valid_collection_name(coll)
+          end
 
           extract_collection_from_spec(operation)
         end
@@ -207,12 +209,18 @@ module Mongo
           collection_key = collection_key_for_operation(operation)
           return nil unless collection_key
 
-          value = if collection_key == :first_value
-                    operation.spec[:selector].values.first
-                  else
-                    operation.spec[:selector][collection_key]
-                  end
-          value&.to_s
+          selector = operation.spec[:selector]
+          return nil unless selector
+
+          case collection_key
+          when :command
+            cmd_name = OpenTelemetry.first_key(selector)
+            cmd_name ? OpenTelemetry.extract_command_collection(cmd_name, operation.db_name.to_s, selector) : nil
+          when :first_value
+            OpenTelemetry.valid_collection_name(OpenTelemetry.first_value(selector))
+          else
+            OpenTelemetry.valid_collection_name(selector[collection_key])
+          end
         end
 
         # Returns the collection key for a given operation type.
@@ -228,6 +236,7 @@ module Mongo
           when Operation::Distinct then :distinct
           when Operation::Drop then :drop
           when Operation::WriteCommand then :first_value
+          when Operation::Command, Operation::CursorCommand then :command
           end
         end
 

@@ -75,18 +75,21 @@ module Mongo
       def collection_names(options = {})
         @batch_size = options[:batch_size]
         session = client.get_session(options)
+        opts = options.merge(name_only: true)
         context = Operation::Context.new(
           client: client,
           session: session,
-          operation_timeouts: operation_timeouts(options)
+          operation_timeouts: operation_timeouts(opts)
         )
 
-        cursor = read_with_retry_cursor(session, ServerSelector.primary, self, context: context) do |server|
-          send_initial_query(server, session, context, options.merge(name_only: true))
-        end
+        tracer.trace_operation(self, context, op_name: 'listCollections') do
+          cursor = read_with_retry_cursor(session, ServerSelector.primary, self, context: context) do |server|
+            send_initial_query(server, session, context, opts)
+          end
 
-        cursor.map { |info| info['name'] }
-              .reject { |name| name.start_with?('system.') || name.include?('$') }
+          cursor.map { |info| info['name'] }
+                .reject { |name| name.start_with?('system.') || name.include?('$') }
+        end
       end
 
       # Get info on all the collections in the database.
@@ -154,6 +157,32 @@ module Mongo
       # @api private
       attr_reader :database
 
+      # Database::View implements the db_name, coll_name, and cursor_id readers
+      # expected by OperationTracer so listCollections helpers can be traced
+      # without allocating an extra Operation::CollectionsInfo.
+
+      # @return [ String ] The database name for operation tracing.
+      #
+      # @api private
+      def db_name
+        @database.name
+      end
+
+      # @return [ nil ] Database-level operations do not target a collection.
+      #
+      # @api private
+      def coll_name
+        nil
+      end
+
+      # @return [ nil ] Initial listCollections operations do not carry an
+      #   existing cursor id.
+      #
+      # @api private
+      def cursor_id
+        nil
+      end
+
       # @return [ Integer | nil | The timeout_ms value that was passed as an
       #   option to the view.
       #
@@ -209,8 +238,7 @@ module Mongo
           session: session,
           operation_timeouts: operation_timeouts(options)
         )
-        op = initial_query_op(session, options)
-        tracer.trace_operation(op, context, op_name: 'listCollections') do
+        tracer.trace_operation(self, context, op_name: 'listCollections') do
           cursor = read_with_retry_cursor(session, server_selector, self, context: context) do |server|
             # TODO: take description from the connection used to send the query
             # once https://jira.mongodb.org/browse/RUBY-1601 is fixed.

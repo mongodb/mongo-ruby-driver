@@ -402,6 +402,16 @@ describe Mongo::Tracing::OpenTelemetry::OperationTracer do
       end
     end
 
+    context 'when coll_name is a $cmd pseudo-collection' do
+      let(:operation) do
+        instance_double(Mongo::Operation::GetMore, coll_name: '$cmd.listCollections', respond_to?: true)
+      end
+
+      it 'returns nil' do
+        expect(coll_name).to be_nil
+      end
+    end
+
     context 'when operation does not respond to coll_name' do
       context 'with Aggregate operation' do
         let(:operation) do
@@ -574,6 +584,138 @@ describe Mongo::Tracing::OpenTelemetry::OperationTracer do
 
       it 'returns nil' do
         expect(coll_name).to be_nil
+      end
+    end
+
+    context 'with database-level Aggregate operation' do
+      let(:operation) do
+        Mongo::Operation::Aggregate.new(
+          selector: { aggregate: 1, pipeline: [] },
+          db_name: 'test_db'
+        )
+      end
+
+      it 'returns nil' do
+        expect(coll_name).to be_nil
+      end
+    end
+
+    context 'with Command operation' do
+      context 'when targeting a collection' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { count: :users }, db_name: 'test_db')
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
+      end
+
+      context 'when running a database-level numeric command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { ping: 1 }, db_name: 'test_db')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
+      end
+
+      context 'when running against the admin database with a string value' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { renameCollection: 'test_db.users', to: 'test_db.users2' },
+            db_name: 'admin'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
+      end
+
+      context 'when running a user or role management command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(selector: { dropUser: 'alice' }, db_name: 'test_db')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
+      end
+
+      context 'when running explain on a collection command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { explain: { find: 'users', filter: {} } },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns the inner collection name' do
+          expect(coll_name).to eq('users')
+        end
+      end
+
+      context 'when running explain on a non-collection command' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { explain: { listCollections: 1 } },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
+      end
+
+      context 'when running getMore on a collection' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { getMore: 123, collection: 'users' },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
+      end
+
+      context 'when running getMore on a $cmd namespace' do
+        let(:operation) do
+          Mongo::Operation::Command.new(
+            selector: { getMore: 123, collection: '$cmd.listCollections' },
+            db_name: 'test_db'
+          )
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
+      end
+    end
+
+    context 'with CursorCommand operation' do
+      context 'when targeting a collection' do
+        let(:operation) do
+          Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'test_db')
+        end
+
+        it 'returns the collection name' do
+          expect(coll_name).to eq('users')
+        end
+      end
+
+      context 'when running against the admin database' do
+        let(:operation) do
+          Mongo::Operation::CursorCommand.new(selector: { find: 'users' }, db_name: 'admin')
+        end
+
+        it 'returns nil' do
+          expect(coll_name).to be_nil
+        end
       end
     end
   end

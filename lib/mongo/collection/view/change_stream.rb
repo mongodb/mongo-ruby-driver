@@ -323,6 +323,33 @@ module Mongo
           options[:max_await_time_ms]
         end
 
+        # ChangeStream implements the db_name, coll_name, and cursor_id readers
+        # expected by OperationTracer so #create_cursor! can trace the stream
+        # directly without allocating a duplicate Operation::Aggregate.
+
+        # @return [ String ] The database name for operation tracing.
+        #
+        # @api private
+        def db_name
+          database.name
+        end
+
+        # @return [ String | nil ] The collection name for operation tracing,
+        #   or nil for database and cluster change streams.
+        #
+        # @api private
+        def coll_name
+          for_collection? ? collection.name : nil
+        end
+
+        # @return [ nil ] Opening a change stream does not operate on an
+        #   existing cursor.
+        #
+        # @api private
+        def cursor_id
+          nil
+        end
+
         private
 
         def for_cluster?
@@ -346,35 +373,37 @@ module Mongo
 
           start_at_operation_time = nil
 
-          @cursor = read_with_retry_cursor(session, server_selector, self, context: context) do |server|
-            if server.load_balancer?
-              # In load balanced topology, manually check out a connection
-              # so it remains checked out and pinned to the cursor.
-              server.pool.with_cursor_connection(context: context) do |connection|
-                result = send_initial_query(connection, context)
+          @cursor = tracer.trace_operation(self, context, op_name: 'watch') do
+            read_with_retry_cursor(session, server_selector, self, context: context) do |server|
+              if server.load_balancer?
+                # In load balanced topology, manually check out a connection
+                # so it remains checked out and pinned to the cursor.
+                server.pool.with_cursor_connection(context: context) do |connection|
+                  result = send_initial_query(connection, context)
 
-                start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
-                                            doc['operationTime']
-                                          else
-                                            nil
-                                          end
-                result
-              end
-            else
-              server.with_connection do |connection|
-                result = send_initial_query(connection, context)
+                  start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
+                                              doc['operationTime']
+                                            else
+                                              nil
+                                            end
+                  result
+                end
+              else
+                server.with_connection do |connection|
+                  result = send_initial_query(connection, context)
 
-                start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
-                                            doc['operationTime']
-                                          else
-                                            # The above may set @start_at_operation_time to nil
-                                            # if it was not in the document for some reason,
-                                            # for consistency set it to nil here as well.
-                                            # NB: since this block may be executed more than once, each
-                                            # execution must write to start_at_operation_time either way.
-                                            nil
-                                          end
-                result
+                  start_at_operation_time = if (doc = result.replies.first && result.replies.first.documents.first)
+                                              doc['operationTime']
+                                            else
+                                              # The above may set @start_at_operation_time to nil
+                                              # if it was not in the document for some reason,
+                                              # for consistency set it to nil here as well.
+                                              # NB: since this block may be executed more than once, each
+                                              # execution must write to start_at_operation_time either way.
+                                              nil
+                                            end
+                  result
+                end
               end
             end
           end

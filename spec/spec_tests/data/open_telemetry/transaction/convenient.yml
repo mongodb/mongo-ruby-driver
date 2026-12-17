@@ -53,6 +53,10 @@ tests:
           - name: transaction
             attributes:
               db.system.name: mongodb
+              db.namespace: { $$exists: false }
+              db.collection.name: { $$exists: false }
+              db.operation.name: { $$exists: false }
+              db.operation.summary: { $$exists: false }
             nested:
               - name: insert convenient-transaction-tests.test
                 attributes:

@@ -249,7 +249,9 @@ module Mongo
           opts = opts.slice(:hint, :max_time_ms, :read, :collation, :session, :comment, :timeout_ms)
           opts[:collation] ||= collation
 
-          first = aggregate(pipeline, opts).first
+          agg = aggregate(pipeline, opts)
+          agg.tracing_op_name = 'countDocuments'
+          first = agg.first
           return 0 unless first
 
           first['n'].to_i
@@ -306,7 +308,7 @@ module Mongo
               session: session,
               comment: opts[:comment]
             )
-            tracer.trace_operation(operation, context, op_name: 'estimatedDocumentCount') do
+            tracer.trace_operation(operation, context) do
               read_with_retry(session, selector, context) do |server|
                 result = operation.execute(server, context: context)
                 result.n.to_i

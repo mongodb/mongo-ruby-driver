@@ -69,6 +69,12 @@ module Mongo
             @timeout_ms || view.timeout_ms
           end
 
+          # @return [ String | nil ] Optional OpenTelemetry operation name
+          #   override used by internal callers such as #count_documents.
+          #
+          # @api private
+          attr_accessor :tracing_op_name
+
           private
 
           # Common setup for all classes that include this behavior; the
